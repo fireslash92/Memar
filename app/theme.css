@@ -57,6 +57,8 @@
 
 /* ---- Base ---- */
 *, *::before, *::after { box-sizing: border-box; }
+/* Phones: nothing may move the page sideways (iPhone Safari drifts on a few pixels of overflow). */
+html, body { overflow-x: clip; max-width: 100%; }
 html { font-family: var(--font); background: var(--bg); color: var(--ink); line-height: 1.7; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); min-height: 100dvh; }
 h1, h2, h3, h4, p, dl, dd, ol, ul, figure { margin: 0; }
@@ -213,7 +215,7 @@ button.cell-title:hover b { text-decoration: underline; color: var(--brand-ink);
 .list > li + li { border-top: 1px solid var(--line); }
 .list-item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px; width: 100%; text-align: start; background: none; border: 0; color: var(--ink); text-decoration: none; }
 button.list-item:hover, a.list-item:hover { background: var(--surface-2); }
-.list-item .grow { flex: 1 1 200px; min-width: 0; }
+.list-item .grow { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .list-item b { display: block; }
 .list-item small { display: block; color: var(--muted); font-size: .84rem; }
 .list-item > svg:last-child { color: var(--muted); flex: none; }
@@ -292,7 +294,7 @@ button.list-item:hover, a.list-item:hover { background: var(--surface-2); }
 .topbar .title { flex: 1; min-width: 0; display: grid; }
 .topbar .title small { color: var(--muted); font-size: .8rem; }
 .topbar .title b { font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.content { width: min(1440px, 100%); margin-inline: auto; padding: clamp(16px, 3vw, 34px) clamp(14px, 3vw, 36px) 40px; display: grid; gap: 22px; }
+.content { overflow-wrap: break-word; width: min(1440px, 100%); margin-inline: auto; padding: clamp(16px, 3vw, 34px) clamp(14px, 3vw, 36px) 40px; display: grid; gap: 22px; }
 .content:focus { outline: none; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .page-head p { color: var(--muted); margin-top: 2px; }
