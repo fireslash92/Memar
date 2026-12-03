@@ -1,14 +1,15 @@
 import { initializeApp, getApps, getApp, type FirebaseOptions } from "firebase/app";
 import { initializeAuth, getAuth, connectAuthEmulator, browserLocalPersistence, browserSessionPersistence, signOut, type Auth } from "firebase/auth";
+import { initializeFirestore, getFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, type Firestore } from "firebase/firestore";
+import { createStore, prepareUpload } from "./core/store.js";
 
 declare global {
   interface Window {
     MIMAR_FIREBASE?: FirebaseOptions;
-    MIMAR_API_URL?: string;
     MIMAR_SUPPORT?: { email?: string; phone?: string; hours?: string };
   }
 }
-type Client = { auth: Auth; api: string };
+type Client = { auth: Auth; db: Firestore };
 let client: Client | null = null;
 let error = "";
 let portal = "";
@@ -23,10 +24,6 @@ export function firebaseClient(): Client | null {
   } : window.MIMAR_FIREBASE;
   if (!config || ![config.apiKey, config.projectId, config.appId, config.authDomain].every(v => typeof v === "string" && !!v.trim() && !/[<>]|YOUR_|REPLACE_|CHANGE_ME/i.test(v))) return null;
   try {
-    const api = new URL(emulate ? "http://127.0.0.1:5001/demo-mimar/us-central1/api" : window.MIMAR_API_URL || `https://us-central1-${config.projectId}.cloudfunctions.net/api`);
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(api.hostname);
-    if (api.protocol !== "https:" && !(api.protocol === "http:" && local)) throw new Error();
-    if (api.username || api.password || api.search || api.hash) throw new Error();
     const app = getApps().length ? getApp() : initializeApp(config);
     let auth: Auth;
     try {
@@ -36,11 +33,16 @@ export function firebaseClient(): Client | null {
       if ((e as { code?: string }).code !== "auth/already-initialized") throw e;
       auth = getAuth(app);
     }
-    if (emulate) connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+    let db: Firestore;
+    try {
+      // Offline cache: recent records stay readable on weak site connections and writes sync when it returns.
+      db = initializeFirestore(app, emulate ? {} : { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+    } catch { db = getFirestore(app); }
+    if (emulate) { connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true }); connectFirestoreEmulator(db, "127.0.0.1", 8080); }
     auth.languageCode = "ar";
-    client = { auth, api: api.href.replace(/\/+$/, "") };
+    client = { auth, db };
   } catch {
-    error = "تعذّر تهيئة الخدمة. يرجى مراجعة إعدادات Firebase وعنوان واجهة البيانات.";
+    error = "تعذّر تهيئة الخدمة. يرجى مراجعة إعدادات Firebase.";
   }
   return client;
 }
@@ -53,49 +55,87 @@ export async function signOutCurrent() {
   if (app) await signOut(app.auth);
 }
 
-function endpoint(path: string) {
-  if (!path.startsWith("/api/")) throw Error("مسار الخدمة غير صالح.");
+// The platform runs on the Firebase free plan: there is no server, so the former API routes are
+// served in the browser by app/core/store.js, and firestore.rules enforces who may read and write.
+type Store = ReturnType<typeof createStore>;
+let store: Store | null = null;
+function dataStore(): { service: Client; store: Store } {
   const service = firebaseClient();
-  if (!service) throw Error("لم يكتمل إعداد الاتصال بخدمة البيانات.");
-  const url = new URL(service.api + path.slice(4));
-  const base = new URL(service.api + "/");
-  if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) throw Error("مسار الخدمة غير صالح.");
-  return { service, url };
+  if (!service) throw new Error("لم يكتمل إعداد الاتصال بخدمة البيانات.");
+  store ??= createStore(service.db);
+  return { service, store };
 }
-
-export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const { service, url } = endpoint(path);
+type User = { uid: string; email: string; verified: boolean; displayName: string };
+function currentUser(service: Client): User {
   const user = service.auth.currentUser;
-  if (!user) return Response.json({ error: "للوصول إلى البيانات، سجّل الدخول مجددًا." }, { status: 401 });
-  if (!user.emailVerified) return Response.json({ error: "أكّد بريدك الإلكتروني أولًا." }, { status: 403 });
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", "Bearer " + await user.getIdToken());
-  if (portal) headers.set("X-Mimar-Portal", portal);
-  return fetch(url, { ...init, headers, credentials: "omit", redirect: "error" });
+  if (!user) throw Object.assign(new Error("للوصول إلى البيانات، سجّل الدخول مجددًا."), { status: 401 });
+  if (!user.emailVerified || !user.email) throw Object.assign(new Error("أكّد بريدك الإلكتروني أولًا."), { status: 403 });
+  return { uid: user.uid, email: user.email.toLowerCase().trim(), verified: true, displayName: user.displayName || user.email };
+}
+async function readBody(body: BodyInit | null | undefined): Promise<{ values: Record<string, unknown>; upload: unknown }> {
+  if (body instanceof FormData) {
+    const values: Record<string, unknown> = {};
+    let upload: unknown = null;
+    for (const [k, v] of body) {
+      if (typeof v === "string") values[k] = v;
+      else if (k === "file" && v.size) upload = await prepareUpload(v);
+    }
+    return { values, upload };
+  }
+  if (typeof body === "string" && body) { const v = JSON.parse(body); return { values: v && typeof v === "object" ? v : {}, upload: null }; }
+  return { values: {}, upload: null };
+}
+function friendly(e: unknown): Error {
+  const err = (e ?? {}) as { code?: string; status?: number; message?: string };
+  if (e instanceof Error && typeof err.status === "number") return e;
+  if (err?.code === "permission-denied") return Object.assign(new Error("هذا الإجراء خارج صلاحياتك أو تغيّرت صلاحياتك. حدّث الصفحة."), { status: 403 });
+  if (err?.code === "unavailable" || err?.code === "deadline-exceeded" || e instanceof TypeError) return new Error("تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة.");
+  if (err?.code === "aborted") return new Error("تغيّرت البيانات أثناء الحفظ. أعد المحاولة.");
+  console.error("Mimar data error", err?.code || err?.message);
+  return new Error("تعذّر إتمام الطلب. أعد المحاولة.");
+}
+async function route(path: string, init: RequestInit = {}, signedIn = true): Promise<unknown> {
+  if (!path.startsWith("/api/")) throw Error("مسار الخدمة غير صالح.");
+  const { service, store: s } = dataStore();
+  const url = new URL(path, "http://local"), parts = url.pathname.split("/").filter(Boolean).slice(1).map(decodeURIComponent);
+  const [group, id, section, eventId] = parts, m = (init.method || "GET").toUpperCase(), q = url.searchParams;
+  if (group === "public" && m === "GET") {
+    if (id === "projects" && section) return s.publicProject(section);
+    if (id === "permits" && section) return s.publicPermit(section);
+    throw new Error("المسار غير متاح.");
+  }
+  if (!signedIn) throw new Error("المسار غير متاح.");
+  const u = currentUser(service), body = () => readBody(init.body);
+  if (group === "me" && parts.length === 1) return s.me(u);
+  if (group === "projects" && parts.length === 1 && m === "GET") return s.list(u, portal);
+  if (group === "projects" && parts.length === 1 && m === "POST") return s.create((await body()).values, u);
+  if (group === "projects" && parts.length === 2 && m === "GET") return s.read(id, u, portal);
+  if (group === "projects" && parts.length === 2 && m === "PATCH") return s.edit(id, u, portal, (await body()).values);
+  if (group === "projects" && section === "members" && (m === "POST" || m === "DELETE")) return s.member(id, u, portal, (await body()).values, m === "DELETE");
+  if (group === "projects" && section === "events" && m === "POST") { const { values, upload } = await body(); return s.addEvent(id, u, portal, values, upload); }
+  if (group === "projects" && section === "files") return s.download(id, eventId, u, portal);
+  if (group === "notifications" && m === "GET") return s.notifications(u, portal);
+  if (group === "notifications" && m === "POST") return s.markRead(u, (await body()).values);
+  if (group === "permits") return s.permitLookup(q.get("permit"));
+  if (group === "reports") return s.reports(u, portal, { wilaya: q.get("wilaya") || "" });
+  if (group === "staff" && m === "GET") return s.staff(u);
+  if (group === "staff" && (m === "POST" || m === "DELETE")) return s.setStaff(u, (await body()).values, m === "DELETE");
+  throw new Error("المسار غير متاح.");
 }
 
-// Throws an Error carrying the server's Arabic message.
+// Same contract as the former HTTP API: resolves with the data or throws an Error with an Arabic message.
 export async function request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
-  try { response = await apiFetch(path, { cache: "no-store", ...init }); }
-  catch (e) { if ((e as Error).name === "AbortError") throw e; throw new Error(e instanceof TypeError ? "تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة." : (e as Error).message); }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = result && typeof result === "object" && "error" in result ? (result as { error: unknown }).error : "";
-    throw Object.assign(new Error(typeof message === "string" && message ? message : "تعذّر إتمام الطلب. أعد المحاولة."), { status: response.status });
-  }
-  return result as T;
+  try { return await route(path, init) as T; } catch (e) { throw friendly(e); }
 }
 export const send = <T = unknown>(path: string, method: string, body?: unknown) =>
   request<T>(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
-
-// Public routes need no sign-in.
 export async function publicRequest<T>(path: string): Promise<T> {
-  const { url } = endpoint(path);
-  let response: Response;
-  try { response = await fetch(url, { credentials: "omit", cache: "no-store" }); }
-  catch { throw new Error("تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة."); }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error((result as { error?: string }).error || "تعذّر إتمام الطلب.");
-  return result as T;
+  try { return await route(path, {}, false) as T; } catch (e) { throw friendly(e); }
+}
+// Attachment downloads keep a Response-shaped result for the existing callers.
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  try {
+    const f = await route(path, init) as { bytes: Uint8Array<ArrayBuffer>; mime: string; name: string };
+    return new Response(new Blob([f.bytes], { type: f.mime }), { status: 200 });
+  } catch (e) { const err = friendly(e) as Error & { status?: number }; return Response.json({ error: err.message }, { status: err.status || 500 }); }
 }

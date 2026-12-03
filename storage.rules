@@ -1,7 +1,0 @@
-rules_version = '2';
-service firebase.storage {
-  match /b/{bucket}/o {
-    // Attachments are delivered by the API after checking project membership.
-    match /{file=**} { allow read, write: if false; }
-  }
-}

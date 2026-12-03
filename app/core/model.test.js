@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { transition, roleOf, key, view, publicView, uploadedFile, projectInput, eventInput, newProject, priority, mapTone, procedures, permits, audience, omanDay } from '../model.js';
+import { transition, roleOf, key, view, publicView, uploadedFile, projectInput, eventInput, newProject, priority, mapTone, procedures, permits, audience, omanDay } from './model.js';
 
 const engineer = { uid: 'u1', email: 'engineer@example.org', verified: true, displayName: 'م. سالم' };
 const builder = { uid: 'u2', email: 'builder@example.org', verified: true, displayName: 'المقاول' };
@@ -9,7 +9,7 @@ const stranger = { uid: 'u4', email: 'someone@example.org', verified: true, disp
 
 function project(extra = {}) {
   const p = newProject(projectInput({ name: 'مبنى', permit: 'BR-1', wilaya: 'البريمي', startRequest: 'مقدم', insurance: 'مسدد', documents: 'مكتملة' }), engineer, 'p1', '2026-01-01T00:00:00.000Z');
-  p.members = { [key(builder.email)]: { role: 'contractor', email: builder.email }, [key(owner.email)]: { role: 'owner', email: owner.email } };
+  p.roles = { [builder.email]: 'contractor', [owner.email]: 'owner' };
   return { ...p, ...extra };
 }
 // Applies a transition in memory, like the store does inside a transaction.
