@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp, type FirebaseOptions } from "firebase/app";
 import { initializeAuth, getAuth, connectAuthEmulator, browserLocalPersistence, browserSessionPersistence, signOut, type Auth } from "firebase/auth";
-import { initializeFirestore, getFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, type Firestore } from "firebase/firestore";
+import { initializeFirestore, getFirestore, connectFirestoreEmulator, memoryLocalCache, type Firestore } from "firebase/firestore";
 import { createStore, prepareUpload } from "./core/store.js";
 
 declare global {
@@ -35,8 +35,9 @@ export function firebaseClient(): Client | null {
     }
     let db: Firestore;
     try {
-      // Offline cache: recent records stay readable on weak site connections and writes sync when it returns.
-      db = initializeFirestore(app, emulate ? {} : { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+      // Memory cache: the IndexedDB cache fails on iPhone Safari and every read then reports "unavailable".
+      // Field drafts are kept separately, encrypted on the device, for weak site connections.
+      db = initializeFirestore(app, { localCache: memoryLocalCache() });
     } catch { db = getFirestore(app); }
     if (emulate) { connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true }); connectFirestoreEmulator(db, "127.0.0.1", 8080); }
     auth.languageCode = "ar";
@@ -89,10 +90,13 @@ function friendly(e: unknown): Error {
   const err = (e ?? {}) as { code?: string; status?: number; message?: string };
   if (e instanceof Error && typeof err.status === "number") return e;
   if (err?.code === "permission-denied") return Object.assign(new Error("هذا الإجراء خارج صلاحياتك أو تغيّرت صلاحياتك. حدّث الصفحة."), { status: 403 });
-  if (err?.code === "unavailable" || err?.code === "deadline-exceeded" || e instanceof TypeError) return new Error("تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة.");
+  if (err?.code === "unavailable" || err?.code === "deadline-exceeded" || e instanceof TypeError) {
+    console.error("Mimar connection error", err?.code || err?.message);
+    return new Error("تعذّر الاتصال. تحقّق من الشبكة وأعد المحاولة." + (err?.code ? " (" + err.code + ")" : ""));
+  }
   if (err?.code === "aborted") return new Error("تغيّرت البيانات أثناء الحفظ. أعد المحاولة.");
   console.error("Mimar data error", err?.code || err?.message);
-  return new Error("تعذّر إتمام الطلب. أعد المحاولة.");
+  return new Error("تعذّر إتمام الطلب. أعد المحاولة." + (err?.code ? " (" + err.code + ")" : ""));
 }
 async function route(path: string, init: RequestInit = {}, signedIn = true): Promise<unknown> {
   if (!path.startsWith("/api/")) throw Error("مسار الخدمة غير صالح.");
