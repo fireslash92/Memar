@@ -1,0 +1,7 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All platform reads and writes pass through the authenticated API.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
