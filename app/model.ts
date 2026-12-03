@@ -50,7 +50,7 @@ export type Project = {
 };
 export type Entry = {
   id: string; type: Kind; body: string; author: string; authorUid?: string; createdAt: string; ref?: string | null; refNo?: string; status?: string;
-  attachment?: string | null; category?: string; classification?: string; article?: string; severity?: string; remedy?: string; due?: string | null;
+  mime?: string | null; attachment?: string | null; category?: string; classification?: string; article?: string; severity?: string; remedy?: string; due?: string | null;
   visitNo?: number; visitKind?: string; stage?: string; result?: string; required?: string; checks?: Record<string, string>; lat?: number | null; lng?: number | null;
   kind?: ResponseKind; progress?: number; quality?: number; ease?: number; scheduled?: string | null; fromStatus?: CaseStatus; toStatus?: CaseStatus;
 };

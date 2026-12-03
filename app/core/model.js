@@ -305,7 +305,7 @@ export function transition(project, event, related, user, portal) {
       next = event.kind === 'seen' && !['new', 'notified'].includes(c.status) ? c.status : responseNext[event.kind];
       if (!c.firstResponseAt) setCase(event.ref, 'firstResponseAt', t);
     }
-    if (type === 'extend') { next = c.status; setCase(event.ref, 'due', event.due); }
+    if (type === 'extend') { if (c.due && event.due <= c.due) throw new Problem(400, 'اختر مهلة لاحقة للمهلة الحالية.'); next = c.status; setCase(event.ref, 'due', event.due); }
     if (next === 'resolved') setCase(event.ref, 'resolvedAt', t);
     if (next === 'closed') { setCase(event.ref, 'closedAt', t); if (!c.resolvedAt) setCase(event.ref, 'resolvedAt', t); }
     setCase(event.ref, 'status', next);

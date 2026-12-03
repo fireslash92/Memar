@@ -1,3 +1,4 @@
+import Evidence from "./Evidence";
 import { useState, type FormEvent } from "react";
 import { Printer } from "lucide-react";
 import { caseTone, caseStatusNames, dateLabel, daysUntil, eventNames, finished, responseKinds, type Case, type CaseStatus, type Entry, type Project, type Role } from "../model";
@@ -46,6 +47,7 @@ export default function CaseCard({ c, source, thread, project, role, endpoint, o
         <div><dt>أصدرها</dt><dd>{source?.author || "—"}</dd></div>
       </dl>
       {source?.attachment && <Attachment endpoint={endpoint} id={c.id} name={source.attachment} />}
+      <Evidence source={source} thread={thread} endpoint={endpoint}/>
       {c.status !== "escalated" && step >= 0 && <ol className="lifecycle" aria-label="مرحلة الحالة">{flow.map((s, i) => <li key={s} className={i < step ? "done" : undefined} aria-current={i === step ? "step" : undefined}>{caseStatusNames[s]}</li>)}</ol>}
       {thread.length > 0 && <section aria-label="الإجراءات المرتبطة"><h4>الإجراءات المرتبطة</h4><ol className="timeline">{thread.map(t => <li key={t.id}><span className="mark m-gold" aria-hidden="true" /><div><b>{eventNames[t.type]}{t.kind ? ": " + responseKinds[t.kind] : ""}</b><small>{t.author} · {dateLabel(t.createdAt, true)}{t.toStatus ? " · " + caseStatusNames[t.toStatus] : ""}</small>{t.body && <p>{t.body}</p>}{t.due && t.type === "extend" && <small>الموعد الجديد: {dateLabel(t.due)}</small>}{t.scheduled && <small>الموعد: {dateLabel(t.scheduled)}</small>}{t.attachment && <Attachment endpoint={endpoint} id={t.id} name={t.attachment} />}</div></li>)}</ol></section>}
 

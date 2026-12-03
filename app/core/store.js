@@ -254,6 +254,7 @@ export function createStore(db) {
       const { patch, relatedPatch, role } = transition(project, event, relatedData, u, portal);
       tx.set(doc(sub(id, isPrivate(event, relatedData) ? 'private' : 'events'), event.id), event);
       if (upload) tx.set(doc(sub(id, 'files'), event.id), { data: upload.data, mime: upload.mime, name: upload.name, at: event.createdAt });
+      if (Object.keys(patch).some(field => field.startsWith('cases.'))) patch.lastCaseAction = event.id;
       update(tx, p, patch);
       if (relatedPatch && relatedRef) tx.update(relatedRef, relatedPatch);
       audit(tx, id, { at: event.createdAt, uid: u.uid, name: u.displayName, action: titles[event.type], detail: [event.refNo, event.toStatus].filter(Boolean).join(' · '), eventId: event.id });

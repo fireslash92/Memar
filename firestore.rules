@@ -38,6 +38,75 @@ service cloud.firestore {
         && e.body is string && e.body.size() <= 8000;
     }
 
+    function isCase(type) { return type in ['note','alert','warning','violation','stop']; }
+    function isAction(type) {
+      return type in ['response','approve','reject','request_info','verify_visit','close','escalate','extend'];
+    }
+    function caseEvent(id, eid) {
+      return /databases/$(database)/documents/projects/$(id)/events/$(eid);
+    }
+    function nextAllowed(e, before, after) {
+      let waiting = before in ['new','notified','seen','in_progress','needs_completion','escalated'];
+      let review = before in ['responded','under_review'];
+      return (e.type == 'response' && waiting && (
+           (e.kind == 'seen' && after == (before in ['new','notified'] ? 'seen' : before))
+        || (e.kind == 'in_progress' && after == 'in_progress')
+        || (e.kind in ['corrected','clarification','objection','extension'] && after == 'responded')))
+        || (e.type == 'report' && before == 'responded' && after == 'under_review')
+        || (e.type == 'approve' && review && after == 'resolved')
+        || (e.type == 'reject' && review && after == 'needs_completion')
+        || (e.type == 'request_info' && (waiting || review) && after == 'needs_completion')
+        || (e.type == 'verify_visit' && (review || before == 'resolved') && after == 'under_review')
+        || (e.type == 'close' && (review || before == 'resolved') && after == 'closed')
+        || (e.type == 'escalate' && (waiting || review) && before != 'escalated' && after == 'escalated')
+        || (e.type == 'extend' && (waiting || review) && after == before);
+    }
+    function paired(id, old, p, e) {
+      let prior = old.cases[e.ref];
+      let current = p.cases[e.ref];
+      let source = getAfter(caseEvent(id,e.ref)).data;
+      let changed = current.diff(prior).affectedKeys();
+      return e.fromStatus == prior.status && e.toStatus == current.status
+        && nextAllowed(e,prior.status,current.status)
+        && p.cases.diff(old.cases).affectedKeys().hasOnly([e.ref])
+        && changed.hasOnly(['status','due','resolvedAt','closedAt','firstResponseAt'])
+        && (!changed.hasAny(['firstResponseAt']) || (e.type == 'response' && prior.firstResponseAt == null && current.firstResponseAt == e.createdAt))
+        && (!changed.hasAny(['closedAt']) || (e.type == 'close' && current.closedAt == e.createdAt))
+        && (!changed.hasAny(['resolvedAt']) || (e.type in ['approve','close'] && current.resolvedAt == e.createdAt))
+        && (e.type == 'extend' ? (current.due == e.due && e.due is string && e.due.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && (prior.due == null || e.due > prior.due)) : current.due == prior.due)
+        && source.status == current.status && source.due == current.due;
+    }
+    function caseWrite(id, old, p) {
+      let path = caseEvent(id,p.lastCaseAction);
+      let e = getAfter(path).data;
+      let fields = p.diff(old).affectedKeys();
+      return !exists(path) && e.id == p.lastCaseAction && e.authorUid == request.auth.uid
+        && e.type in allowedTypes(roleIn(old))
+        && (isCase(e.type) ?
+          (fields.hasOnly(['lastCaseAction','counter','updatedAt','cases'])
+            && p.cases.diff(old.cases).addedKeys().hasAll([e.id])
+            && p.cases.diff(old.cases).affectedKeys().hasOnly([e.id])
+            && p.cases[e.id].status in ['new','notified'] && p.cases[e.id].status == e.status && p.cases[e.id].due == e.due)
+          : (fields.hasOnly(['lastCaseAction','updatedAt','cases']) && paired(id,old,p,e)));
+    }
+    function projectEdit(id, old, p) {
+      let fields = p.diff(old).affectedKeys();
+      let role = roleIn(old);
+      return role == 'demo' || (fields.hasAny(['cases','lastCaseAction']) ? caseWrite(id,old,p)
+        : (role == 'engineer' || (role == 'consultant' && fields.hasOnly(['stage','progress','updatedAt']))
+          || (role == 'owner' && fields.hasOnly(['ratings','updatedAt'])) || fields.hasOnly(['updatedAt'])));
+    }
+    function sourceEdit(id, eid) {
+      let old = projectNow(id);
+      let p = projectAfter(id);
+      let path = caseEvent(id,p.lastCaseAction);
+      let e = getAfter(path).data;
+      return !exists(path) && e.authorUid == request.auth.uid && e.ref == eid
+        && isCase(resource.data.type) && resource.data.status == old.cases[eid].status
+        && p.cases[eid].status == request.resource.data.status && p.cases[eid].due == request.resource.data.due
+        && (e.type == 'extend' || request.resource.data.due == resource.data.due);
+    }
+
     match /projects/{id} {
       // A missing document may be checked (no data is revealed), so a new project can test its id first.
       allow get: if signedIn() && (resource == null || canSee(resource.data));
@@ -52,18 +121,19 @@ service cloud.firestore {
             || (isStaff() && getAfter(/databases/$(database)/documents/permitIndex/$(request.resource.data.permit)).data.project == id));
       allow update: if canSee(resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['creator', 'creatorEmail', 'demo', 'permit', 'id', 'createdAt'])
-        && (engineerOf(resource.data)
-            // Contractors, consultants and owners change case states, stage and ratings only.
-            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cases', 'stage', 'progress', 'ratings', 'updatedAt']))
+        && projectEdit(id,resource.data,request.resource.data)
         && request.resource.data.roles.size() <= 100
         && request.resource.data.recipients.size() <= 100;
       allow delete: if false;
 
       match /events/{eid} {
         allow read: if canSee(projectNow(id));
-        allow create: if validEvent(id, eid);
+        allow create: if validEvent(id, eid) && (roleIn(projectAfter(id)) == 'demo'
+          || (!(isCase(request.resource.data.type) || isAction(request.resource.data.type) || (request.resource.data.type == 'report' && request.resource.data.get('toStatus',null) != null))
+             || projectAfter(id).get('lastCaseAction','') == eid));
         // Linked actions update the status and deadline of the case they point at.
-        allow update: if canSee(projectNow(id)) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'due']);
+        allow update: if canSee(projectNow(id)) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'due'])
+          && (roleIn(projectNow(id)) == 'demo' || sourceEdit(id,eid));
         allow delete: if false;
       }
       // Owner inquiries, ratings and replies to them: owner and municipality only.

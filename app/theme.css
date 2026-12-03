@@ -484,3 +484,9 @@ button.list-item:hover, a.list-item:hover { background: var(--surface-2); }
 @media (max-width: 900px) { html { scroll-padding-block: 76px 88px; } }
 /* Without tiles, show a light grid so the pins still read as a map. */
 .map-offline .map { background-color: var(--surface-2); background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 48px 48px; }
+
+.evidence-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.evidence-pair section{min-width:0;overflow-wrap:anywhere}
+.evidence-pair h5{margin:0;font-size:1rem}
+.evidence-photo{width:100%;height:clamp(12rem,25vw,23rem);object-fit:contain;background:var(--surface,#eee);border-radius:.5rem}
+@media(max-width:640px){.evidence-pair{grid-template-columns:minmax(0,1fr)}}
