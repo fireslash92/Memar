@@ -1,11 +1,11 @@
 // Domain rules for Memar. Pure functions only: no Firestore or network access,
 // so every rule here is covered by node --test.
-import { createHash, randomUUID } from 'node:crypto';
 
 export class Problem extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
-export const key = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+// Document ids built from known parts. Firestore ids may not contain '/', so other characters are replaced.
+export const key = (...parts) => parts.map(x => String(x).replace(/[^A-Za-z0-9-]/g, '_')).join('_').slice(0, 150);
 export const now = () => new Date().toISOString();
 // Oman time (UTC+4, no daylight saving) decides what "today" means for due dates.
 export const omanDay = (t = Date.now()) => new Date(t + 4 * 3600000).toISOString().slice(0, 10);
@@ -111,7 +111,7 @@ export function projectInput(data) {
 export function roleOf(p, u, portal) {
   if (!p) return null;
   if (p.creator === u.uid) return p.demo && roles.includes(portal) ? portal : 'engineer';
-  const member = u.verified ? p.members?.[key(u.email)]?.role : null;
+  const member = u.verified ? p.roles?.[u.email] || null : null;
   if (member) return member;
   if (u.admin && !p.demo) return 'engineer';
   return null;
@@ -198,7 +198,7 @@ export function projectStatus(p, today = omanDay()) {
   return 'قيد المتابعة';
 }
 
-const hidden = ['creator', 'creatorEmail', 'members', 'recipients', 'visitsBy', 'visitDates', 'counter'];
+const hidden = ['creator', 'creatorEmail', 'roles', 'recipients', 'visitsBy', 'visitDates', 'counter'];
 export function view(p, u, portal, today = omanDay()) {
   const role = checkRole(p, u, portal);
   const visible = Object.fromEntries(Object.entries(p).filter(([k]) => !hidden.includes(k)));
@@ -221,7 +221,7 @@ export function publicView(p, today = omanDay()) {
 
 export function newProject(input, u, id, updatedAt = now()) {
   return {
-    ...input, id, updatedAt, createdAt: updatedAt, creator: u.uid, creatorEmail: u.email, members: {}, recipients: [],
+    ...input, id, updatedAt, createdAt: updatedAt, creator: u.uid, creatorEmail: u.email, roles: {}, recipients: [],
     cases: {}, visits: 0, lastVisit: null, visitsBy: {}, counter: 0, ratings: { count: 0, quality: 0, ease: 0 }
   };
 }
@@ -231,7 +231,7 @@ export function eventInput(data, u) {
   const type = textField(data, 'type', 20, true);
   if (!Object.values(actions).flat().includes(type)) throw new Problem(400, 'نوع الإجراء غير معروف.');
   const e = {
-    id: randomUUID(), type, body: textField(data, 'body', 8000, type !== 'rating'), ref: textField(data, 'ref', 100) || null,
+    id: crypto.randomUUID(), type, body: textField(data, 'body', 8000, type !== 'rating'), ref: textField(data, 'ref', 100) || null,
     author: u.displayName, authorUid: u.uid || null, createdAt: now(), attachment: null, mime: null
   };
   if (caseTypes.includes(type)) {

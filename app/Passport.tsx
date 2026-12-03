@@ -36,7 +36,9 @@ export default function Passport({ id, tab, onBack }: { id: string; tab: string;
     return list;
   }, [role, data?.project.open]);
   const [current, setCurrent] = useState<TabId>("passport");
-  useEffect(() => { setCurrent(tabs.some(t => t.id === initialTab) ? initialTab as TabId : "passport"); }, [initialTab, tabs]);
+  // Only the route or the role picks the tab; reloading data (new counts) must not move the user.
+  const tabIds = tabs.map(t => t.id).join(",");
+  useEffect(() => { setCurrent(tabIds.split(",").includes(initialTab) ? initialTab as TabId : "passport"); }, [initialTab, tabIds]);
   useEffect(() => {
     if (!focusCase || !data) return;
     requestAnimationFrame(() => { const el = document.getElementById("case-" + focusCase); el?.scrollIntoView({ block: "center" }); el?.querySelector("summary")?.focus(); });

@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# Deploys the Mimar server (Cloud Functions), Firestore rules and indexes, and Storage rules.
+# Publishes the Firestore security rules and indexes. Works on the free Spark plan.
 # Run from Cloud Shell or any machine with Node.js: bash deploy.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 PROJECT="${1:-memar-b1359}"
 FIREBASE="npx -y firebase-tools@14.26.0"
-echo "== [1/3] تثبيت تبعيات الخادم"
-npm ci --prefix functions --no-audit --no-fund
-echo
-echo "== [2/3] تسجيل الدخول إلى Firebase"
+echo "== [1/2] تسجيل الدخول إلى Firebase"
 if $FIREBASE projects:list >/dev/null 2>&1; then
   echo "   أنت مسجّل الدخول مسبقًا."
 else
@@ -20,7 +17,7 @@ else
   $FIREBASE login --no-localhost
 fi
 echo
-echo "== [3/3] النشر على المشروع $PROJECT (من ٣ إلى ٥ دقائق)"
-$FIREBASE deploy --project "$PROJECT" --only functions,firestore:rules,firestore:indexes,storage
+echo "== [2/2] نشر قواعد قاعدة البيانات على المشروع $PROJECT (أقل من دقيقة)"
+$FIREBASE deploy --project "$PROJECT" --only firestore:rules,firestore:indexes
 echo
 echo "== تم. حدّث صفحة المنصة وسجّل الدخول من جديد."

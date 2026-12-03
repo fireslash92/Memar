@@ -38,7 +38,7 @@ export default function MapView({ compact }: { compact?: boolean }) {
   const { projects, open } = usePortal();
   const [filter, setFilter] = useState<Filter>(blankFilter);
   const rows = useMemo(() => applyFilter(projects, filter), [projects, filter]);
-  const mapped = rows.filter(p => p.lat != null && p.lng != null);
+  const mapped = useMemo(() => rows.filter(p => p.lat != null && p.lng != null), [rows]);
   const el = useRef<HTMLDivElement>(null), map = useRef<L.Map | null>(null), layer = useRef<L.LayerGroup | null>(null);
   const openRef = useRef(open); openRef.current = open;
   const [offline, setOffline] = useState(false);
@@ -62,8 +62,10 @@ export default function MapView({ compact }: { compact?: boolean }) {
       btn.onclick = () => openRef.current(p.id); pop.append(btn);
       marker.bindPopup(pop);
     }
-    if (mapped.length) m.fitBounds(L.latLngBounds(mapped.map(p => [p.lat!, p.lng!] as [number, number])).pad(0.25), { maxZoom: 13 });
-    setTimeout(() => m.invalidateSize(), 50);
+    // No animation: a zoom still running when the view unmounts makes Leaflet throw.
+    if (mapped.length) m.fitBounds(L.latLngBounds(mapped.map(p => [p.lat!, p.lng!] as [number, number])).pad(0.25), { maxZoom: 13, animate: false });
+    const t = setTimeout(() => { if (map.current === m) m.invalidateSize({ animate: false }); }, 50);
+    return () => clearTimeout(t);
   }, [mapped]);
   const counts = (Object.keys(toneNames) as Tone[]).map(t => [t, rows.filter(p => p.tone === t).length] as const);
   return <>

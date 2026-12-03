@@ -1,7 +1,127 @@
 rules_version = '2';
+// Memar runs on the Firebase free plan, so these rules are the security boundary:
+// every read and write from the browser is checked here against the project role.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // All platform reads and writes pass through the authenticated API.
-    match /{document=**} { allow read, write: if false; }
+    function signedIn() { return request.auth != null; }
+    function verified() { return signedIn() && request.auth.token.email_verified == true && request.auth.token.email is string; }
+    function email() { return request.auth.token.email.lower(); }
+    function staffDoc() { return /databases/$(database)/documents/staff/$(email()); }
+    function isAdmin() { return verified() && exists(staffDoc()) && get(staffDoc()).data.role == 'admin'; }
+    function isStaff() { return verified() && exists(staffDoc()) && get(staffDoc()).data.role in ['engineer', 'admin']; }
+
+    // Role of the signed-in user in a project: 'demo' (own demo, any portal), a role, or ''.
+    function roleIn(p) {
+      return p.creator == request.auth.uid ? (p.demo == true ? 'demo' : 'engineer')
+        : (verified() && email() in p.roles) ? p.roles[email()]
+        : (p.demo == false && isAdmin()) ? 'engineer' : '';
+    }
+    function canSee(p) { return signedIn() && roleIn(p) != ''; }
+    function engineerOf(p) { return roleIn(p) in ['engineer', 'demo']; }
+    function projectPath(id) { return /databases/$(database)/documents/projects/$(id); }
+    // getAfter: the project may be created in the same batch (demo data, new project).
+    function projectAfter(id) { return getAfter(projectPath(id)).data; }
+    function projectNow(id) { return get(projectPath(id)).data; }
+    function allowedTypes(role) {
+      return role == 'demo' ? ['visit','note','alert','warning','violation','stop','followup','approve','reject','request_info','verify_visit','close','escalate','extend','message','response','report','stage','inquiry','rating']
+        : role == 'engineer' ? ['visit','note','alert','warning','violation','stop','followup','approve','reject','request_info','verify_visit','close','escalate','extend','message']
+        : role == 'contractor' ? ['response','message']
+        : role == 'consultant' ? ['report','stage','message']
+        : role == 'owner' ? ['inquiry','rating','message'] : [];
+    }
+    function validEvent(id, eid) {
+      let p = projectAfter(id);
+      let e = request.resource.data;
+      let role = roleIn(p);
+      return role != '' && e.type in allowedTypes(role) && e.id == eid
+        && (e.authorUid == request.auth.uid || (role == 'demo' && e.authorUid.matches('^' + request.auth.uid + ':(engineer|contractor|consultant|owner)$')))
+        && e.body is string && e.body.size() <= 8000;
+    }
+
+    match /projects/{id} {
+      // A missing document may be checked (no data is revealed), so a new project can test its id first.
+      allow get: if signedIn() && (resource == null || canSee(resource.data));
+      // Queries: own projects, projects shared with the email, and (for administrators) all real projects.
+      allow list: if signedIn() && (resource.data.creator == request.auth.uid
+        || (verified() && email() in resource.data.recipients)
+        || (resource.data.demo == false && isAdmin()));
+      allow create: if verified() && request.resource.data.creator == request.auth.uid
+        && request.resource.data.creatorEmail == email() && request.resource.data.id == id
+        && request.resource.data.roles.size() == 0
+        && (request.resource.data.demo == true
+            || (isStaff() && getAfter(/databases/$(database)/documents/permitIndex/$(request.resource.data.permit)).data.project == id));
+      allow update: if canSee(resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['creator', 'creatorEmail', 'demo', 'permit', 'id', 'createdAt'])
+        && (engineerOf(resource.data)
+            // Contractors, consultants and owners change case states, stage and ratings only.
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cases', 'stage', 'progress', 'ratings', 'updatedAt']))
+        && request.resource.data.roles.size() <= 100
+        && request.resource.data.recipients.size() <= 100;
+      allow delete: if false;
+
+      match /events/{eid} {
+        allow read: if canSee(projectNow(id));
+        allow create: if validEvent(id, eid);
+        // Linked actions update the status and deadline of the case they point at.
+        allow update: if canSee(projectNow(id)) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'due']);
+        allow delete: if false;
+      }
+      // Owner inquiries, ratings and replies to them: owner and municipality only.
+      match /private/{eid} {
+        allow read: if roleIn(projectNow(id)) in ['engineer', 'owner', 'demo'];
+        allow create: if validEvent(id, eid) && roleIn(projectAfter(id)) in ['engineer', 'owner', 'demo'];
+        allow update: if engineerOf(projectNow(id)) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+        allow delete: if false;
+      }
+      match /files/{eid} {
+        allow read: if canSee(projectNow(id));
+        allow create: if canSee(projectAfter(id)) && request.resource.data.data is string && request.resource.data.data.size() < 980000
+          && request.resource.data.mime in ['image/jpeg', 'image/png', 'application/pdf'];
+        allow update, delete: if false;
+      }
+      match /audit/{aid} {
+        allow read: if engineerOf(projectNow(id));
+        allow create: if canSee(projectAfter(id)) && request.resource.data.uid == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // What anyone may see after scanning a site board: no personal data.
+    match /publicCards/{id} {
+      allow read: if true;
+      allow write: if canSee(projectAfter(id))
+        && request.resource.data.keys().hasOnly(['name', 'permit', 'wilaya', 'area', 'buildingType', 'stage', 'progress', 'permitValid', 'status', 'demo', 'updatedAt']);
+    }
+    // Real permit numbers are unique across the platform.
+    match /permitIndex/{permit} {
+      allow read: if true;
+      allow create: if isStaff() && request.resource.data.keys().hasOnly(['project']);
+      allow update, delete: if false;
+    }
+
+    // Notification inbox, one per email. Anyone working on a project may notify its other parties.
+    match /inbox/{owner}/items/{item} {
+      allow read: if verified() && email() == owner;
+      allow update: if verified() && email() == owner
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'readAt', 'deliveredAt']);
+      allow create: if verified() && request.resource.data.status == 'sent' && (
+        (request.resource.data.projectId == null && owner == email())
+        || (request.resource.data.projectId is string && canSee(projectAfter(request.resource.data.projectId))
+            && (owner == projectAfter(request.resource.data.projectId).creatorEmail || owner in projectAfter(request.resource.data.projectId).recipients)));
+      allow delete: if false;
+    }
+
+    // Municipal staff approval. Bootstrap the first administrator in the Firebase console:
+    // collection "staff", document id = the email in lower case, field role = "admin".
+    match /staff/{member} {
+      allow get: if verified() && (email() == member || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && request.resource.data.role in ['engineer', 'admin'] && request.resource.data.email == member;
+      allow delete: if isAdmin() && member != email();
+    }
+
+    match /accounts/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
   }
 }
