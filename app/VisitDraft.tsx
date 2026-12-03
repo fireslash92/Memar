@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import type { RefObject } from "react";
 type DraftFields = Record<string,string>;
@@ -61,7 +59,7 @@ export default function VisitDraft({id,formRef,onNotes}:{id:string;formRef:RefOb
     } catch {setStatus(restore ? "تعذّرت استعادة المسودة. تحقّق من عبارة المرور وإتاحة التخزين." : "تعذّر حفظ المسودة على الجهاز.");}
     finally { setWorking(false); }
   }
-  return <details className="pp-draft"><summary>مسودة الزيارة عند ضعف الاتصال</summary><p>احفظ الحقول على هذا الجهاز بعبارة مرور خاصة. عند عودة الاتصال استعد المسودة، ثم أرفق الصور واحفظ الزيارة في السجل.</p><label>عبارة مرور المسودة<input autoComplete="off" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
-  <div className="pp-actions"><button type="button" disabled={working} onClick={()=>run(false)}>حفظ مسودة مشفّرة</button><button type="button" disabled={working} onClick={()=>run(true)}>استعادة المسودة</button></div>
-  <p role="status">{status}</p></details>;
+  return <details className="card card-pad stack draft"><summary><b>مسودة الزيارة عند ضعف الاتصال</b></summary><p className="hint">احفظ الحقول على هذا الجهاز بعبارة مرور خاصة. عند عودة الاتصال استعد المسودة، ثم أرفق الصور واحفظ الزيارة في السجل.</p><label className="field"><span>عبارة مرور المسودة</span><input autoComplete="off" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
+  <div className="row"><button type="button" className="btn btn-secondary btn-sm" disabled={working} onClick={()=>run(false)}>حفظ مسودة مشفّرة</button><button type="button" className="btn btn-ghost btn-sm" disabled={working} onClick={()=>run(true)}>استعادة المسودة</button></div>
+  <p role="status" className="hint">{status}</p></details>;
 }

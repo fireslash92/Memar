@@ -1,209 +1,204 @@
-"use client";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { ArrowRight, Building2, ClipboardList, Copy, Download, FolderOpen, History, MapPin, MessageSquare, Printer, QrCode, Share2, ShieldCheck, TriangleAlert, UserMinus } from "lucide-react";
+import { request, send } from "./firebase";
+import { caseStatusNames, dateLabel, eventNames, number, portalNames, responseKinds, roleNames, statusTone, toneNames, type Audit, type Entry, type Member, type Project, type Role } from "./model";
+import { buildingUrl, go } from "./route";
+import { usePortal } from "./Portal";
+import { Badge, Bar, Empty, Loading, Notice, Tabs, downloadFile, useAction, useToast } from "./ui";
+import { ProcedureSteps } from "./views/Dashboard";
+import CaseCard from "./passport/CaseCard";
+import ActionForms from "./passport/Forms";
+import { Attachment, PrintSheet, SheetHead, qrDataUrl } from "./passport/shared";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { ArrowRight, Building2, ClipboardCheck, FileText, MapPin, Printer, ShieldCheck, Users } from "lucide-react";
-import QRCode from "../lib/passport-qr";
-import VisitDraft, { removeVisitDraft } from "./VisitDraft";
-import FieldAssist from "./FieldAssist";
-import { apiFetch } from "./firebase";
-import "./passport.css";
+type Data = { project: Project; events: Entry[]; members: Member[]; audit: Audit[] };
+type TabId = "passport" | "cases" | "timeline" | "actions" | "inquiries" | "share" | "audit";
+const markOf = (t: Entry["type"]) => ["violation", "stop", "warning", "escalate", "reject"].includes(t) ? "m-red" : ["approve", "close", "visit"].includes(t) ? "m-green" : "m-gold";
 
-const roleNames = { engineer: "مهندس البلدية", contractor: "المقاول", consultant: "الاستشاري", owner: "المالك" };
-const eventNames = { visit: "زيارة ميدانية", violation: "مخالفة فنية", warning: "إنذار فني", correction: "تقديم معالجة", approve: "اعتماد المعالجة", reject: "إعادة المعالجة", report: "تقرير استشاري", message: "رسالة" };
-const statusNames: Record<string, string> = { open: "قائمة", pending: "بانتظار مراجعة المهندس", closed: "مغلقة" };
-type Role = keyof typeof roleNames;
-type Kind = keyof typeof eventNames;
-type Project = {
-  id: string; name: string; permit: string; wilaya: string; area: string; plot: string;
-  owner: string; contractor: string; consultant: string; stage: string; status: string;
-  lat: number | null; lng: number | null; demo: boolean; canSimulate: boolean; role: Role; visits: number; issues: number;
-};
-type Entry = { id: string; type: Kind; body: string; author: string; createdAt: string; due?: string; ref?: string; status?: string; attachment?: string };
-type Member = { email: string; role: Role };
-type RecordData = { project: Project; events: Entry[]; members: Member[] };
-type Props = { id: string; onBack: () => void; onChange: () => void };
-type Tab = "timeline" | "passport" | "share";
-const taskChoices: Record<Role, Kind[]> = {
-  engineer: ["visit", "warning", "violation", "approve", "reject", "message"],
-  owner: ["message"], consultant: ["report", "message"], contractor: ["correction", "message"]
-};
-const auditPoints = ["إجراءات الشروع في البناء", "سداد مبلغ التأمين", "الالتزام بالمخططات المعتمدة", "الاشتراطات الفنية"];
+export default function Passport({ id, tab, onBack }: { id: string; tab: string; onBack: () => void }) {
+  const { role, reload: reloadPortal } = usePortal();
+  const [data, setData] = useState<Data | null>(null), [error, setError] = useState("");
+  const endpoint = "/api/projects/" + encodeURIComponent(id);
+  const load = useCallback(async () => {
+    try { setData(await request<Data>(endpoint)); setError(""); } catch (e) { setError((e as Error).message); }
+  }, [endpoint]);
+  useEffect(() => { setData(null); void load(); }, [load, role]);
+  const done = useCallback(async () => { await Promise.all([load(), reloadPortal()]); }, [load, reloadPortal]);
+  const [focusCase, initialTab] = tab.startsWith("cases:") ? [tab.slice(6), "cases"] : ["", tab];
+  const tabs = useMemo(() => {
+    const list: { id: TabId; name: string; icon: typeof Building2; count?: number }[] = [
+      { id: "passport", name: "بيانات المبنى", icon: Building2 },
+      { id: "cases", name: "الحالات", icon: TriangleAlert, count: data?.project.open },
+      { id: "timeline", name: "السجل الزمني", icon: History },
+    ];
+    if (role === "owner") list.push({ id: "inquiries", name: "الاستفسارات والتقييم", icon: MessageSquare });
+    else list.push({ id: "actions", name: role === "engineer" ? "إجراء جديد" : "تحديث وتقارير", icon: ClipboardList });
+    if (role === "engineer") list.push({ id: "inquiries", name: "استفسارات المالك", icon: MessageSquare }, { id: "share", name: "المشاركة", icon: Share2 }, { id: "audit", name: "سجل التدقيق", icon: ShieldCheck });
+    return list;
+  }, [role, data?.project.open]);
+  const [current, setCurrent] = useState<TabId>("passport");
+  useEffect(() => { setCurrent(tabs.some(t => t.id === initialTab) ? initialTab as TabId : "passport"); }, [initialTab, tabs]);
+  useEffect(() => {
+    if (!focusCase || !data) return;
+    requestAnimationFrame(() => { const el = document.getElementById("case-" + focusCase); el?.scrollIntoView({ block: "center" }); el?.querySelector("summary")?.focus(); });
+  }, [focusCase, data]);
 
-function dateLabel(value: string, withTime = true) {
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : new Intl.DateTimeFormat("ar-OM", {
-    day: "numeric", month: "long", year: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } as const : {}), timeZone: "Asia/Muscat"
-  }).format(d);
+  if (error && !data) return <><button className="btn btn-ghost" onClick={onBack}><ArrowRight aria-hidden="true" />رجوع</button><Notice kind="error" action={<button className="btn btn-secondary btn-sm" onClick={() => void load()}>إعادة المحاولة</button>}>{error}</Notice></>;
+  if (!data) return <Loading label="جارٍ تحميل الملف الرقمي للمبنى…" rows={5} />;
+  const p = data.project, events = data.events;
+  const sources = new Map(events.map(e => [e.id, e]));
+  const wrongPortal = p.role !== role;
+  return <>
+    <div className="page-head">
+      <div className="stack" style={{ gap: 6 }}>
+        <button className="btn btn-ghost btn-sm" onClick={onBack} style={{ alignSelf: "start" }}><ArrowRight aria-hidden="true" />رجوع إلى القائمة</button>
+        <small className="eyebrow">جواز السفر الرقمي للمبنى</small>
+        <h1>{p.name}</h1>
+        <p><bdi>{p.permit}</bdi> · {p.wilaya}{p.area ? "، " + p.area : ""}{p.plot ? " · قطعة " + p.plot : ""} {p.demo && <span className="tag">بيانات تجريبية</span>}</p>
+      </div>
+      <div className="row"><Badge tone={statusTone(p.status)}>{p.status}</Badge><Badge tone={p.tone}>{toneNames[p.tone]}</Badge></div>
+    </div>
+    {wrongPortal && <Notice kind="warn" action={<button className="btn btn-secondary btn-sm" onClick={() => go({ portal: p.role, project: p.id })}>فتح في {portalNames[p.role]}</button>}>صلاحيتك على هذا المشروع هي «{roleNames[p.role]}». الإجراءات المتاحة هنا هي إجراءات هذا الدور.</Notice>}
+    <section className="kpis" aria-label="ملخص المشروع">
+      <div className="kpi"><span>المرحلة الحالية</span><b style={{ fontSize: "1.05rem" }}>{p.stage}</b><Bar value={p.progress} label="نسبة الإنجاز" /><small>{number(p.progress)}٪ إنجاز</small></div>
+      <div className="kpi k-green"><span>مستوى الالتزام</span><b className="num">{number(p.compliance)}٪</b><Bar value={p.compliance} brand label="مستوى الالتزام" /></div>
+      <div className="kpi k-orange"><span>حالات قائمة</span><b className="num">{number(p.open)}</b><small>{number(p.overdue)} متأخرة</small></div>
+      <div className="kpi k-grey"><span>الزيارات الميدانية</span><b className="num">{number(p.visits)}</b><small>آخرها {p.lastVisit ? dateLabel(p.lastVisit) : "—"}</small></div>
+      {p.priority && role === "engineer" && <div className="kpi k-red"><span>الأولوية الرقابية</span><b>{p.priority.level}</b><small>{p.priority.reasons.slice(0, 2).join("، ") || "—"}</small></div>}
+    </section>
+    <Tabs tabs={tabs} value={current} onChange={setCurrent} label="أقسام الملف الرقمي" />
+    <div role="tabpanel" id={"panel-" + current} aria-labelledby={"tab-" + current} tabIndex={0} className="stack">
+      {current === "passport" && <Overview data={data} endpoint={endpoint} onDone={done} />}
+      {current === "cases" && (p.cases.length ? <div className="stack">{[...p.cases].sort((a, b) => Number(["resolved", "closed"].includes(a.status)) - Number(["resolved", "closed"].includes(b.status)) || b.createdAt.localeCompare(a.createdAt)).map(c =>
+        <CaseCard key={c.id} c={c} source={sources.get(c.id)} thread={events.filter(e => e.ref === c.id).reverse()} project={p} role={role} endpoint={endpoint} open={c.id === focusCase} onDone={done} />)}</div>
+        : <Empty icon={ShieldCheck} title="لا توجد ملاحظات أو مخالفات مسجلة">سجل المبنى خالٍ من الحالات حتى الآن.</Empty>)}
+      {current === "timeline" && <Timeline events={events} endpoint={endpoint} />}
+      {current === "actions" && <ActionForms project={p} role={role} endpoint={endpoint} onDone={done} />}
+      {current === "inquiries" && <Inquiries data={data} role={role} endpoint={endpoint} onDone={done} />}
+      {current === "share" && <Share data={data} endpoint={endpoint} onDone={done} />}
+      {current === "audit" && (data.audit.length ? <div className="table-wrap card"><table className="table"><caption className="sr-only">سجل التدقيق</caption><thead><tr><th scope="col">الوقت</th><th scope="col">المستخدم</th><th scope="col">الإجراء</th><th scope="col">التفاصيل</th></tr></thead>
+        <tbody>{data.audit.map((a, i) => <tr key={i}><td>{dateLabel(a.at, true)}</td><td>{a.name}</td><td>{a.action}</td><td>{a.detail}</td></tr>)}</tbody></table></div> : <Empty title="لا توجد عمليات في سجل التدقيق" />)}
+    </div>
+  </>;
 }
-async function request<T = unknown>(url: string, init?: RequestInit): Promise<T> {
-  const response = await apiFetch(url, { cache: "no-store", ...init });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = result && typeof result === "object" && "error" in result ? result.error : "";
-    throw new Error(typeof error === "string" && error ? error : "تعذّر إتمام الطلب. تحقق من الاتصال وأعد المحاولة.");
+
+function Overview({ data, endpoint, onDone }: { data: Data; endpoint: string; onDone: () => Promise<void> }) {
+  const p = data.project, { role } = usePortal(), toast = useToast(), action = useAction();
+  const [board, setBoard] = useState(false), [editing, setEditing] = useState(false);
+  const link = buildingUrl(p.id), qr = useMemo(() => qrDataUrl(link), [link]);
+  async function copy() { try { await navigator.clipboard.writeText(link); toast("نُسخ رابط المبنى."); } catch { toast("تعذّر النسخ. انسخ الرابط يدويًا."); } }
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const body: Record<string, unknown> = { ...f, lat: f.lat ? Number(f.lat) : null, lng: f.lng ? Number(f.lng) : null, permitExpiry: f.permitExpiry || null };
+    void action.run(async () => { await send(endpoint, "PATCH", body); setEditing(false); toast("حُدّثت بيانات الإجراءات."); await onDone(); });
   }
-  return result as T;
+  const row = (k: string, v: string | number | null | undefined) => <div><dt>{k}</dt><dd>{v === "" || v == null ? "—" : v}</dd></div>;
+  return <div className="grid-2">
+    <div className="stack">
+      <section className="card" aria-labelledby="permit-title"><div className="card-head"><h2 id="permit-title"><FolderOpen aria-hidden="true" />بيانات الإباحة والمبنى</h2></div>
+        <dl className="dl card-body">{row("رقم إباحة البناء", p.permit)}{row("حالة الإباحة", p.permitStatus)}{row("تاريخ الإصدار", dateLabel(p.permitIssued))}{row("تاريخ الانتهاء", dateLabel(p.permitExpiry))}
+          {row("نوع المبنى", p.buildingType)}{row("الاستخدام", p.use)}{row("عدد الطوابق", p.floors == null ? null : number(p.floors))}{row("المساحة البنائية", p.builtArea == null ? null : number(p.builtArea) + " م²")}
+          {row("الولاية", p.wilaya)}{row("المنطقة", p.area)}{row("رقم القطعة", p.plot)}{row("المربع", p.square)}</dl></section>
+      <section className="card" aria-labelledby="parties-title"><div className="card-head"><h2 id="parties-title">الأطراف</h2></div>
+        <dl className="dl card-body">{row("المالك", p.owner)}{row("هاتف المالك", p.ownerPhone)}{row("المقاول", p.contractor)}{row("هاتف المقاول", p.contractorPhone)}{row("المكتب الاستشاري", p.consultant)}{row("هاتف الاستشاري", p.consultantPhone)}</dl></section>
+      <section className="card" aria-labelledby="proc-title"><div className="card-head"><h2 id="proc-title">الإجراءات المطلوبة</h2>{role === "engineer" && !editing && <button className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>تحديث الإجراءات</button>}</div>
+        <div className="card-body stack"><ProcedureSteps steps={p.procedures} />
+          {editing && <form className="form" onSubmit={save} aria-label="تحديث الإجراءات"><div className="form-grid">
+            <label className="field"><span>حالة الإباحة</span><select name="permitStatus" defaultValue={p.permitStatus}>{["سارية", "منتهية", "موقوفة", "قيد التجديد"].map(s => <option key={s}>{s}</option>)}</select></label>
+            <label className="field"><span>تاريخ انتهاء الإباحة</span><input type="date" name="permitExpiry" defaultValue={p.permitExpiry || ""} /></label>
+            <label className="field"><span>طلب الشروع في البناء</span><select name="startRequest" defaultValue={p.startRequest}><option>مقدم</option><option>غير مقدم</option></select></label>
+            <label className="field"><span>مبلغ التأمين</span><select name="insurance" defaultValue={p.insurance}><option>مسدد</option><option>غير مسدد</option></select></label>
+            <label className="field"><span>المستندات</span><select name="documents" defaultValue={p.documents}><option>مكتملة</option><option>غير مكتملة</option></select></label>
+            <label className="field"><span>خط العرض</span><input name="lat" inputMode="decimal" dir="ltr" defaultValue={p.lat ?? ""} /></label>
+            <label className="field"><span>خط الطول</span><input name="lng" inputMode="decimal" dir="ltr" defaultValue={p.lng ?? ""} /></label>
+          </div><div aria-live="polite">{action.error && <Notice kind="error">{action.error}</Notice>}</div>
+            <div className="form-actions"><button className="btn btn-primary" disabled={action.busy}>حفظ</button><button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>إلغاء</button></div></form>}
+        </div></section>
+    </div>
+    <div className="stack">
+      <section className="card" aria-labelledby="qr-title"><div className="card-head"><h2 id="qr-title"><QrCode aria-hidden="true" />رمز QR للمبنى</h2></div>
+        <div className="card-body stack" style={{ alignItems: "center", textAlign: "center" }}>
+          <img src={qr} alt={"رمز QR يفتح الملف العام لمبنى " + p.name} width={180} height={180} style={{ background: "#fff", borderRadius: 12, padding: 6 }} />
+          <p className="hint">يُثبَّت على اللوحة التعريفية. يعرض للعامة البيانات الأساسية وحالة الإباحة فقط، ويفتح للمخوّلين الملف الكامل بعد تسجيل الدخول.</p>
+          <div className="row" style={{ justifyContent: "center" }}>
+            <button className="btn btn-secondary btn-sm" onClick={() => void copy()}><Copy aria-hidden="true" />نسخ الرابط</button>
+            <button className="btn btn-secondary btn-sm" onClick={() => downloadFile("qr-" + p.permit + ".svg", decodeURIComponent(qr.split(",")[1]), "image/svg+xml")}><Download aria-hidden="true" />تنزيل الرمز</button>
+            <button className="btn btn-secondary btn-sm" onClick={() => setBoard(true)}><Printer aria-hidden="true" />طباعة اللوحة</button>
+          </div></div></section>
+      <section className="card card-pad stack" aria-labelledby="loc-title"><h2 id="loc-title"><MapPin aria-hidden="true" />الموقع</h2>
+        {p.lat != null && p.lng != null ? <><p className="num" dir="ltr" style={{ textAlign: "start" }}>{p.lat.toFixed(5)}, {p.lng.toFixed(5)}</p>
+          <div className="row"><a className="btn btn-secondary btn-sm" href={"https://www.google.com/maps/dir/?api=1&destination=" + p.lat + "," + p.lng} target="_blank" rel="noopener noreferrer">الاتجاهات إلى الموقع<span className="sr-only"> (تفتح في نافذة جديدة)</span></a></div></> : <p className="muted">لم تُسجَّل إحداثيات الموقع بعد.</p>}</section>
+      {p.ratings && p.ratings.count > 0 && role === "engineer" && <section className="card card-pad"><h2>تقييم المالك</h2><p>جودة الخدمة {number(p.ratings.quality / p.ratings.count, 1)} من ٥ · سهولة الاستخدام {number(p.ratings.ease / p.ratings.count, 1)} من ٥ ({number(p.ratings.count)} تقييم)</p></section>}
+    </div>
+    {board && <PrintSheet onDone={() => setBoard(false)}><div className="sheet" style={{ textAlign: "center" }}>
+      <SheetHead title="اللوحة التعريفية للمشروع" subtitle={p.name} />
+      <img src={qr} alt="" width={300} height={300} />
+      <dl className="dl" style={{ textAlign: "start" }}><div><dt>رقم الإباحة</dt><dd>{p.permit}</dd></div><div><dt>الموقع</dt><dd>{p.wilaya}{p.area ? "، " + p.area : ""}</dd></div><div><dt>المالك</dt><dd>{p.owner}</dd></div><div><dt>المقاول</dt><dd>{p.contractor}</dd></div><div><dt>الاستشاري</dt><dd>{p.consultant}</dd></div><div><dt>صلاحية الإباحة</dt><dd>{dateLabel(p.permitExpiry)}</dd></div></dl>
+      <p>امسح الرمز للاطلاع على بيانات المبنى وحالة الإباحة.</p>
+    </div></PrintSheet>}
+  </div>;
 }
-function makeQr(value: string) {
-  const code = new QRCode(-1, 0);
-  code.addData(value);
-  code.make();
-  const size = code.modules.length + 8;
-  const path = code.modules.flatMap((row, y) => row.map((dark, x) => dark ? 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z' : "")).join("");
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 '+size+' '+size+'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="'+path+'" fill="black"/></svg>';
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-}
-function Header({ onBack }: Pick<Props, "onBack">) {
-  return <button className="pp-back" type="button" onClick={onBack}><ArrowRight size={18} aria-hidden="true"/>العودة إلى المشاريع</button>;
-}
-function ErrorNote({ children }: {children: string}) { return children ? <p className="pp-error" role="alert">{children}</p> : null; }
-function PassportCode({ id, permit }: { id: string; permit: string }) {
-  const [url, setUrl] = useState("");
-  const [copyMessage, setCopyMessage] = useState("");
-  useEffect(() => { const u = new URL(window.location.href); u.search = ""; u.hash = ""; u.searchParams.set("project", id); setUrl(u.href); }, [id]);
-  const data = useMemo(() => url ? makeQr(url) : "", [url]);
-  return <div className="pp-code"><div>{data && <img width="136" height="136" alt="رمز الاستجابة السريعة لجواز المبنى" src={data}/>}</div>
-    <section><h3>رمز جواز المبنى</h3><p>يفتح الرمز سجل المشروع للمستخدمين المخوّلين بعد تسجيل الدخول.</p>
-      <div className="pp-actions">{data && <a download={'Mimar-'+permit+'.svg'} href={data}>تنزيل الرمز</a>}
-        <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(url); setCopyMessage("نُسخ رابط الجواز."); } catch { setCopyMessage(url); } }}>نسخ الرابط</button>
-      </div><p dir="auto" role="status">{copyMessage}</p>
-    </section></div>;
-}
-function Attachment({ endpoint, id, filename }: { endpoint: string; id: string; filename: string }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  async function download() {
-    if (busy) return;
-    setBusy(true); setError("");
-    try {
-      const res = await apiFetch(endpoint + "/files/" + encodeURIComponent(id), { cache: "no-store" });
-      if (!res.ok) {
-        const details = await res.json().catch(() => null);
-        throw new Error(details && typeof details === "object" && "error" in details && typeof details.error === "string" ? details.error : "تعذّر تنزيل المرفق.");
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url; link.download = filename;
-      document.body.append(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (err) {
-      setError(err instanceof TypeError ? "تعذّر الاتصال لتنزيل المرفق." : (err as Error).message);
-    } finally { setBusy(false); }
-  }
-  return <><button type="button" className="pp-file" disabled={busy} aria-label={"تنزيل المرفق "+filename} onClick={download}><FileText size={16} aria-hidden="true"/>{busy ? "جارٍ التنزيل…" : filename}</button><ErrorNote>{error}</ErrorNote></>;
-}
-function NewEvent({ value, endpoint, done }: { value: RecordData; endpoint: string; done: () => Promise<void> }) {
-  const p = value.project;
-  const open = value.events.filter(e => (e.type === "violation" || e.type === "warning") && e.status === "open");
-  const pending = value.events.filter(e => (e.type === "violation" || e.type === "warning") && e.status === "pending");
-  const choices = taskChoices[p.role].filter(k => k === "correction" ? !!open.length : k === "approve" || k === "reject" ? !!pending.length : true);
-  const [kind, setKind] = useState<Kind>(choices[0]);
-  const selected = choices.includes(kind) ? kind : choices[0];
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [notesText, setNotesText] = useState("");
-  const formRef = useRef<HTMLFormElement>(null);
-  const isIssue = selected === "violation" || selected === "warning";
-  const references = selected === "correction" ? open : selected === "approve" || selected === "reject" ? pending : null;
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault(); if (busy) return;
-    const form = e.currentTarget;
-    const f = new FormData(form); const file = f.get("file");
-    if (file instanceof File && file.size > 5 * 1024 * 1024) { setError("الحد الأقصى لحجم المرفق ٥ ميغابايت."); return; }
-    const notes = String(f.get("body") || "").trim();
-    if (!notes) { setError("أدخل تفاصيل الإجراء."); return; }
-    const body: string[] = [];
-    if (selected === "visit") {
-      body.push("نوع الزيارة: " + f.get("visitKind"), "المرحلة: " + f.get("stage"));
-      auditPoints.forEach((label, i) => body.push(label + ": " + f.get("check"+i)));
-      body.push("نتيجة الزيارة: " + f.get("result"));
-    }
-    if (isIssue) body.push("درجة الخطورة: " + f.get("severity"), "المعالجة المطلوبة: " + String(f.get("remedy")).trim());
-    body.push(notes);
-    const payload = new FormData();
-    payload.set("type", selected); payload.set("body", body.join("\n"));
-    for (const field of ["due", "ref"]) { const v = f.get(field); if (v) payload.set(field, v); }
-    if (file instanceof File && file.size) payload.set("file", file);
-    setBusy(true); setError("");
-    try {
-      await request(endpoint + "/events", { method: "POST", body: payload });
-      if (selected === "visit") await removeVisitDraft(p.id).catch(() => undefined);
-      form.reset(); setNotesText(""); await done();
-    } catch (err) { setError(err instanceof TypeError ? "تعذّر الاتصال. تفاصيل الإجراء ما زالت في النموذج. أعد المحاولة عند عودة الاتصال." : (err as Error).message); }
-    finally { setBusy(false); }
-  }
-  return <form className="pp-form" ref={formRef} onSubmit={submit}>
-    <label>الإجراء<select value={selected} onChange={e => {setKind(e.target.value as Kind); setError(""); setNotesText("");}}>{choices.map(k => <option key={k} value={k}>{eventNames[k]}</option>)}</select></label>
-    <div key={selected} className="pp-fields">
-      {selected === "visit" && <><div className="pp-input-row"><label>نوع الزيارة<select name="visitKind"><option>زيارة دورية</option><option>زيارة متابعة</option><option>زيارة بناءً على بلاغ</option></select></label>
-      <label>المرحلة الإنشائية<input name="stage" defaultValue={p.stage} required maxLength={100}/></label></div>
-      <fieldset><legend>قائمة التحقق الميدانية</legend><div className="pp-checks">{auditPoints.map((point, i) => <label key={point}>{point}<select name={"check"+i} defaultValue="" required><option value="" disabled>اختر الحالة</option><option>مستوفى</option><option>غير مستوفى</option><option>لا ينطبق</option><option>تعذّر التحقق</option></select></label>)}</div></fieldset>
-      <label>نتيجة الزيارة<select name="result" defaultValue="" required><option value="" disabled>اختر النتيجة</option><option>مستوفٍ للاشتراطات</option><option>يتطلب إجراءً تصحيحيًا</option><option>يتطلب زيارة متابعة</option></select></label></>}
-      {isIssue && <><div className="pp-input-row"><label>درجة الخطورة<select name="severity"><option>متوسطة</option><option>منخفضة</option><option>مرتفعة</option></select></label>
-      <label>آخر موعد للمعالجة<input name="due" required type="date"/></label></div>
-      <label>المعالجة المطلوبة<input name="remedy" maxLength={300} required/></label></>}
-      {references && <label>الإنذار أو المخالفة المرتبطة<select name="ref" required defaultValue=""><option value="" disabled>اختر الإجراء المرجعي</option>{references.map(entry => <option key={entry.id} value={entry.id}>{eventNames[entry.type]} · {dateLabel(entry.createdAt, false)} · {entry.body.slice(-60)}</option>)}</select></label>}
-      <label>{selected === "report" ? "نص التقرير الاستشاري" : selected === "message" ? "نص الرسالة" : "التفاصيل والملاحظات"}<textarea name="body" value={notesText} onChange={e => setNotesText(e.target.value)} maxLength={2500} rows={3} required/></label>
-      {selected === "visit" && <FieldAssist body={notesText} onText={text => setNotesText(text.slice(0,2500))}/>}
-      <label>مرفق اختياري<input name="file" type="file" accept="application/pdf,image/jpeg,image/png"/><small>صورة JPG أو PNG أو مستند PDF حتى ٥ ميغابايت.</small></label>
-    </div>{selected === "visit" && <VisitDraft id={p.id} formRef={formRef} onNotes={setNotesText}/>}<ErrorNote>{error}</ErrorNote><button className="pp-primary" disabled={busy}>{busy ? "جارٍ الحفظ…" : "حفظ الإجراء"}</button>
-  </form>;
-}
-function Share({ members, endpoint, done }: { members: Member[]; endpoint: string; done: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [confirm, setConfirm] = useState("");
-  async function change(method: string, email: string, role?: string, form?: HTMLFormElement) {
-    if (busy) return; setBusy(true); setError("");
-    try { await request(endpoint + "/members", {method, headers: {"Content-Type":"application/json"}, body: JSON.stringify({email, role})}); form?.reset(); setConfirm(""); await done(); }
-    catch (err) {setError((err as Error).message);} finally { setBusy(false); }
-  }
-  return <section className="pp-box"><h2><Users aria-hidden="true"/>مشاركة المشروع</h2><p>امنح أحد أطراف المشروع صلاحية الوصول باستخدام البريد المرتبط بحسابه، ثم أرسل إليه رابط الجواز. يسجّل المشارك الدخول بالبريد الذي منحته الصلاحية.</p>
-    <form className="pp-form" onSubmit={e => {e.preventDefault(); const f = new FormData(e.currentTarget); void change("POST", String(f.get("email")).trim(), String(f.get("role")), e.currentTarget);}}>
-      <div className="pp-input-row"><label>البريد الإلكتروني<input type="email" dir="ltr" name="email" required autoComplete="email" maxLength={254}/></label><label>دور المستخدم<select name="role"><option value="contractor">المقاول</option><option value="consultant">الاستشاري</option><option value="owner">المالك</option></select></label></div>
-      <button className="pp-primary" disabled={busy}>حفظ الصلاحية</button>
-    </form><ErrorNote>{error}</ErrorNote>
-    <h3>المستخدمون المخوّلون</h3>{members.length === 0 ? <p>لم تُمنح صلاحيات إضافية لهذا المشروع بعد.</p> : <ul className="pp-members">{members.map(m => <li key={m.email}><span><bdi>{m.email}</bdi><small>{roleNames[m.role]}</small></span>{confirm === m.email ? <div className="pp-actions"><button disabled={busy} onClick={() => change("DELETE", m.email)}>تأكيد الإلغاء</button><button onClick={() => setConfirm("")}>تراجع</button></div> : <button disabled={busy} onClick={() => setConfirm(m.email)} aria-label={"إلغاء صلاحية " + m.email}>إلغاء الصلاحية</button>}</li>)}</ul>}
+
+function Timeline({ events, endpoint }: { events: Entry[]; endpoint: string }) {
+  const [filter, setFilter] = useState<"all" | "visits" | "cases" | "replies">("all");
+  const rows = events.filter(e => filter === "all" || (filter === "visits" ? e.type === "visit" : filter === "cases" ? ["note", "alert", "warning", "violation", "stop"].includes(e.type) : ["response", "report", "message", "inquiry"].includes(e.type)));
+  return <section className="card card-pad stack" aria-label="السجل الزمني">
+    <div className="chips" role="group" aria-label="تصفية السجل">{([["all", "الكل"], ["visits", "الزيارات"], ["cases", "الحالات"], ["replies", "الردود والتقارير"]] as const).map(([k, n]) => <button key={k} className="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>{n}</button>)}</div>
+    {rows.length ? <ol className="timeline">{rows.map(e => <li key={e.id}><span className={"mark " + markOf(e.type)} aria-hidden="true" /><div className="stack" style={{ gap: 4 }}>
+      <b>{eventNames[e.type]}{e.refNo ? " · " : ""}{e.refNo && <bdi>{e.refNo}</bdi>}{e.visitNo ? " رقم " + number(e.visitNo) : ""}{e.kind ? ": " + responseKinds[e.kind] : ""}</b>
+      <small>{e.author} · {dateLabel(e.createdAt, true)}{e.toStatus ? " · الحالة: " + caseStatusNames[e.toStatus] : ""}</small>
+      {e.type === "visit" && <small>{e.visitKind} · {e.stage} · النتيجة: {e.result}{e.required ? " · المطلوب: " + e.required : ""}</small>}
+      {e.type === "stage" && <small>{e.stage} · {number(e.progress)}٪</small>}
+      {e.type === "rating" && <small>جودة الخدمة {e.quality} / ٥ · سهولة الاستخدام {e.ease} / ٥</small>}
+      {e.scheduled && <small>الموعد: {dateLabel(e.scheduled)}</small>}
+      {e.body && <p>{e.body}</p>}
+      {e.checks && <details><summary>قائمة التحقق</summary><ul className="steps">{Object.entries(e.checks).map(([k, v]) => <li key={k}><span>{k}</span><Badge tone={v === "مستوفى" ? "green" : v === "غير مستوفى" ? "red" : "grey"}>{v}</Badge></li>)}</ul></details>}
+      {e.attachment && <Attachment endpoint={endpoint} id={e.id} name={e.attachment} />}
+    </div></li>)}</ol> : <Empty icon={History} title="لا توجد إدخالات في هذا العرض" />}
   </section>;
 }
-export default function Passport({ id, onBack, onChange }: Props) {
-  const [value, setValue] = useState<RecordData | null>(null), [failure, setFailure] = useState(""), [notice, setNotice] = useState("");
-  const [tab, setTab] = useState<Tab>("timeline"), [editing, setEditing] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const sectionId = useId(); const endpoint = "/api/projects/" + encodeURIComponent(id);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const abort = new AbortController(); setValue(null); setNotice(""); setFailure(""); setTab("timeline"); setEditing(false);
-    request<RecordData>(endpoint, { signal: abort.signal }).then(res => { if (!abort.signal.aborted) setValue(res); }).catch(e => { if (!abort.signal.aborted) setFailure(e.message); });
-    return () => abort.abort();
-  }, [endpoint, attempt]);
-  const reload = useCallback(async () => {
-    setNotice("تم الحفظ.");
-    try { const fresh = await request<RecordData>(endpoint); setValue(fresh); setEditing(false); onChange(); }
-    catch {setNotice("تم حفظ التغيير. أعد تحميل الصفحة لتحديث السجل.");}
-  }, [endpoint, onChange]);
-  if (!value) return <section className="pp" dir="rtl"><Header onBack={onBack}/>{failure ? <><ErrorNote>{failure}</ErrorNote><button onClick={() => setAttempt(v => v+1)}>إعادة المحاولة</button></> : <p role="status">جارٍ تحميل جواز المبنى…</p>}</section>;
-  const {project:p, events, members} = value;
-  const coords = Number.isFinite(p.lat) && Number.isFinite(p.lng);
-  return <article className="pp" dir="rtl" aria-labelledby={sectionId}>
-    <Header onBack={onBack}/>
-    <header className="pp-title"><div><div className="pp-kicker"><Building2 size={18} aria-hidden="true"/>جواز السفر الرقمي للمبنى{p.demo ? <em>تجريبي</em> : null}</div><h1 id={sectionId}>{p.name}</h1><div className="pp-metadata"><span><MapPin size={15} aria-hidden="true"/>{[p.wilaya,p.area].filter(Boolean).join("، ")}</span><span>رقم الإباحة <bdi>{p.permit}</bdi></span></div></div><button className="pp-print" onClick={() => window.print()}><Printer size={18} aria-hidden="true"/>طباعة الجواز</button></header>
-    <dl className="pp-summary">{[["حالة المشروع", p.status], ["المرحلة الإنشائية",p.stage], ["دورك في المشروع",roleNames[p.role]], ["الزيارات الميدانية",p.visits]].map(([key,v]) => <div key={key}><dt>{key}</dt><dd>{v ?? "—"}</dd></div>)}</dl>
-    {p.canSimulate && <label className="pp-demo"><span>تجربة البوابات على هذا المشروع</span><select value={p.role} disabled={switching} onChange={async e => {
-      setSwitching(true); setNotice("");
-      try {await request(endpoint+"/demo-role",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({role:e.target.value})});setTab("timeline");await reload();}
-      catch(err){setNotice((err as Error).message);}finally{setSwitching(false);}
-    }}>{(Object.keys(roleNames) as Role[]).map(role => <option key={role} value={role}>{roleNames[role]}</option>)}</select></label>}
-    <div className="pp-tabs" aria-label="أقسام جواز المبنى">{([["timeline","سجل الإجراءات"],["passport","بيانات الجواز"],...(p.role === "engineer" ? [["share","الصلاحيات"]] : [])] as [Tab,string][]).map(([key,text]) => <button type="button" key={key} aria-pressed={tab === key} onClick={() => {setTab(key); setNotice("");}}>{text}</button>)}</div>
-    <div role="status" className="pp-notice">{notice}</div>
-    <div className={"pp-printable " + (tab !== "passport" ? "pp-for-print" : "")}><section className="pp-box"><h2><ShieldCheck aria-hidden="true"/>بيانات الإباحة والمشروع</h2><dl className="pp-details">{[["رقم الإباحة",p.permit],["رقم القطعة",p.plot],["الولاية",p.wilaya],["المنطقة",p.area],["المالك",p.owner],["المقاول",p.contractor],["المكتب الاستشاري",p.consultant]].map(([k,v]) => <div key={k}><dt>{k}</dt><dd>{v || "غير مسجّل"}</dd></div>)}</dl>
-      {coords && <a className="pp-map" href={'https://www.openstreetmap.org/?mlat='+p.lat+'&mlon='+p.lng+'#map=17/'+p.lat+'/'+p.lng} target="_blank" rel="noreferrer">عرض موقع المبنى على الخريطة</a>}
-      <PassportCode id={id} permit={p.permit}/></section></div>
-    {tab === "share" && p.role === "engineer" && <Share members={members} endpoint={endpoint} done={reload}/>}
-    <section className={"pp-box pp-printable " + (tab !== "timeline" ? "pp-for-print" : "")}><div className="pp-box-header"><h2><ClipboardCheck aria-hidden="true"/>سجل الإجراءات</h2><button className="pp-primary" type="button" aria-expanded={editing} onClick={() => {setEditing(!editing); setNotice("");}}>{editing ? "إغلاق النموذج" : "تسجيل إجراء"}</button></div>
-      {editing && <NewEvent value={value} endpoint={endpoint} done={reload}/>}
-      {events.length === 0 ? <p>لا توجد إجراءات مسجّلة لهذا المبنى حتى الآن.</p> : <ol className="pp-history">{events.map(entry => <li key={entry.id}><div className="pp-event-head"><strong>{eventNames[entry.type]}</strong>{entry.status && statusNames[entry.status] && <span className="pp-tag">{statusNames[entry.status]}</span>}</div>
-        <div className="pp-meta"><time dateTime={entry.createdAt}>{dateLabel(entry.createdAt)}</time> · <bdi>{entry.author}</bdi></div><p>{entry.body}</p>
-        {entry.ref && <small>مرتبط بالإجراء <bdi>{entry.ref}</bdi></small>}{entry.due && <small>مهلة المعالجة حتى {dateLabel(entry.due,false)}</small>}
-        {entry.attachment && <Attachment endpoint={endpoint} id={entry.id} filename={entry.attachment}/>}</li>)}</ol>}
+
+function Inquiries({ data, role, endpoint, onDone }: { data: Data; role: Role; endpoint: string; onDone: () => Promise<void> }) {
+  const inquiries = data.events.filter(e => e.type === "inquiry"), action = useAction(), toast = useToast();
+  function reply(e: FormEvent<HTMLFormElement>, ref: string) {
+    e.preventDefault(); const el = e.currentTarget, body = String(new FormData(el).get("body") || "").trim();
+    void action.run(async () => { await send(endpoint + "/events", "POST", { type: "message", ref, body }); el.reset(); toast("أُرسل الرد إلى المالك."); await onDone(); });
+  }
+  return <div className="stack">
+    {role === "owner" && <ActionForms project={data.project} role="owner" endpoint={endpoint} onDone={onDone} only={["inquiry", "rating"]} />}
+    <section className="card card-pad stack" aria-labelledby="inq-title"><h2 id="inq-title">{role === "owner" ? "استفساراتك السابقة" : "استفسارات المالك"}</h2>
+      {inquiries.length ? <ul className="stack" style={{ listStyle: "none", padding: 0 }}>{inquiries.map(q => {
+        const answers = data.events.filter(e => e.ref === q.id).reverse();
+        return <li key={q.id} className="card card-pad stack"><div className="row between"><b>{q.author}</b><Badge tone={q.status === "answered" ? "green" : "yellow"}>{q.status === "answered" ? "تم الرد" : "بانتظار الرد"}</Badge></div>
+          <small className="muted">{dateLabel(q.createdAt, true)}</small><p>{q.body}</p>
+          {answers.map(a => <div key={a.id} className="bubble"><b>{a.author}</b><p>{a.body}</p><small>{dateLabel(a.createdAt, true)}</small></div>)}
+          {role === "engineer" && <form className="form" onSubmit={e => reply(e, q.id)}><label className="field"><span>الرد على المالك</span><textarea name="body" required rows={2} maxLength={8000} /></label><div className="form-actions"><button className="btn btn-primary btn-sm" disabled={action.busy}>إرسال الرد</button></div></form>}
+        </li>;
+      })}</ul> : <Empty icon={MessageSquare} title="لا توجد استفسارات" />}
+      <div aria-live="polite">{action.error && <Notice kind="error">{action.error}</Notice>}</div>
     </section>
-  </article>;
+  </div>;
+}
+
+function Share({ data, endpoint, onDone }: { data: Data; endpoint: string; onDone: () => Promise<void> }) {
+  const action = useAction(), toast = useToast(), [confirm, setConfirm] = useState("");
+  function add(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const el = e.currentTarget, f = Object.fromEntries(new FormData(el));
+    void action.run(async () => { await send(endpoint + "/members", "POST", f); el.reset(); toast("مُنحت الصلاحية وأُشعر المشارك."); await onDone(); });
+  }
+  function remove(email: string) { void action.run(async () => { await send(endpoint + "/members", "DELETE", { email }); setConfirm(""); toast("أُلغيت الصلاحية."); await onDone(); }); }
+  return <div className="grid-2">
+    <section className="card" aria-labelledby="share-title"><div className="card-head"><h2 id="share-title"><Share2 aria-hidden="true" />منح صلاحية</h2></div>
+      <form className="card-body form" onSubmit={add}>
+        <p className="hint">يرى كل طرف الملف الرقمي من بوابته ووفق دوره فقط. يُشترط أن يسجّل المشارك بالبريد نفسه.</p>
+        <label className="field"><span className="req">البريد الإلكتروني</span><input type="email" name="email" required dir="ltr" autoComplete="off" maxLength={254} /></label>
+        <label className="field"><span className="req">الدور</span><select name="role" required defaultValue="contractor">{(["contractor", "consultant", "owner", "engineer"] as Role[]).map(r => <option key={r} value={r}>{roleNames[r]}</option>)}</select></label>
+        <div aria-live="polite">{action.error && <Notice kind="error">{action.error}</Notice>}</div>
+        <div className="form-actions"><button className="btn btn-primary" disabled={action.busy}>منح الصلاحية</button></div>
+      </form></section>
+    <section className="card" aria-labelledby="members-title"><div className="card-head"><h2 id="members-title">أصحاب الصلاحية</h2></div>
+      {data.members.length ? <ul className="list">{data.members.map(m => <li key={m.email} className="list-item"><span className="grow"><b><bdi>{m.email}</bdi></b><small>{roleNames[m.role]}</small></span>
+        {confirm === m.email ? <><button className="btn btn-danger btn-sm" disabled={action.busy} onClick={() => remove(m.email)}>تأكيد الإلغاء</button><button className="btn btn-secondary btn-sm" onClick={() => setConfirm("")}>تراجع</button></>
+          : <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(m.email)} aria-label={"إلغاء صلاحية " + m.email}><UserMinus aria-hidden="true" />إلغاء</button>}</li>)}</ul> : <Empty title="لم تُمنح صلاحيات بعد" />}
+    </section>
+  </div>;
 }
