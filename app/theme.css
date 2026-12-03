@@ -480,3 +480,5 @@ button.list-item:hover, a.list-item:hover { background: var(--surface-2); }
 .leaflet-container .leaflet-control-container .leaflet-control-attribution a { color: var(--brand-ink, var(--brand)); text-decoration: underline; }
 /* Keep focused controls clear of the fixed mobile bars (WCAG 2.4.11). */
 @media (max-width: 900px) { html { scroll-padding-block: 76px 88px; } }
+/* Without tiles, show a light grid so the pins still read as a map. */
+.map-offline .map { background-color: var(--surface-2); background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 48px 48px; }
