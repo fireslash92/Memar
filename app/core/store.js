@@ -205,6 +205,7 @@ export function createStore(db) {
       audit: log ? log.docs.map(d => d.data()) : []
     };
   }
+  const roleLabel = { engineer: 'مهندس البلدية', contractor: 'المقاول', consultant: 'الاستشاري', owner: 'المالك' };
   async function member(id, raw, portal, data, remove) {
     const u = await access(raw);
     if (!u.verified) throw new Problem(403, 'أكّد بريدك الإلكتروني قبل المشاركة.');
@@ -218,8 +219,8 @@ export function createStore(db) {
       if (remove) delete next[email];
       else { next[email] = role; if (Object.keys(next).length > 100) throw new Problem(400, 'بلغ المشروع حد مئة مشارك.'); }
       tx.update(p, { roles: next, recipients: Object.keys(next), updatedAt: now() });
-      audit(tx, id, { at: now(), uid: u.uid, name: u.displayName, action: remove ? 'إلغاء صلاحية' : 'منح صلاحية', detail: email + (role ? ' · ' + role : '') });
-      if (!remove) tx.set(doc(inbox(email), key('share', id, role)), { projectId: id, projectName: project.name, type: 'share', role, title: 'مُنحت صلاحية على مشروع', body: 'أضافك ' + u.displayName + ' بدور ' + role + ' على المشروع ' + project.name, createdAt: now(), status: 'sent', channel: 'in-app' });
+      audit(tx, id, { at: now(), uid: u.uid, name: u.displayName, action: remove ? 'إلغاء صلاحية' : 'منح صلاحية', detail: email + (role ? ' · ' + roleLabel[role] : '') });
+      if (!remove) tx.set(doc(inbox(email), key('share', id, role)), { projectId: id, projectName: project.name, type: 'share', role, title: 'مُنحت صلاحية على مشروع', body: 'أضافك ' + u.displayName + ' بدور ' + roleLabel[role] + ' على المشروع ' + project.name, createdAt: now(), status: 'sent', channel: 'in-app' });
     });
     return { ok: true };
   }
@@ -281,7 +282,9 @@ export function createStore(db) {
   async function notifications(raw, portal) {
     const u = await access(raw), r = portalOf(portal);
     const snap = await getDocs(query(inbox(u.email), orderBy('createdAt', 'desc'), limit(100)));
-    const items = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(n => !n.role || n.role === r).slice(0, 50);
+    // Older share notifications stored the role code ("owner"); show its Arabic name.
+    const label = n => n.type === 'share' && typeof n.body === 'string' ? { ...n, body: n.body.replace(/ بدور (engineer|contractor|consultant|owner) /, (_, k) => ' بدور ' + roleLabel[k] + ' ') } : n;
+    const items = snap.docs.map(d => label({ id: d.id, ...d.data() })).filter(n => !n.role || n.role === r).slice(0, 50);
     const fresh = snap.docs.filter(d => d.get('status') === 'sent');
     if (fresh.length) { const batch = writeBatch(db); for (const d of fresh) batch.update(d.ref, { status: 'delivered', deliveredAt: now() }); await batch.commit().catch(() => undefined); }
     const today = omanDay(), soon = omanDay(Date.now() + 3 * DAY), reminders = [];
