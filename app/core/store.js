@@ -5,7 +5,7 @@ import {
 } from 'firebase/firestore';
 import {
   key, now, omanDay, roles, actions, checkRole, roleOf, view, publicView, projectInput, newProject, eventInput, transition,
-  audience, permits, Problem, wilayas, textField, caseList, finished, isOverdue, priority, compliance, projectStatus, linkedTypes, uploadedFile
+  audience, permits, registryExtras, Problem, wilayas, textField, caseList, finished, isOverdue, priority, compliance, projectStatus, linkedTypes, uploadedFile
 } from './model.js';
 
 const DAY = 86400000;
@@ -59,8 +59,8 @@ export function createStore(db) {
     return seeding.get(u.uid);
   }
   async function seedOnce(u) {
-    const a = doc(db, 'accounts', u.uid);
-    if ((await getDoc(a)).data()?.seeded) return;
+    const a = doc(db, 'accounts', u.uid), account = (await getDoc(a)).data();
+    if (account?.seeded) { if (!account.registry) await upgradeDemos(u, a); return; }
     const stamp = Date.now(), ago = n => new Date(stamp - n * DAY).toISOString(), day = n => omanDay(stamp + n * DAY);
     const actors = { engineer: 'مهندس البلدية · بيانات تجريبية', contractor: 'المقاول · بيانات تجريبية', consultant: 'الاستشاري · بيانات تجريبية', owner: 'المالك · بيانات تجريبية' };
     const scripts = [
@@ -120,7 +120,22 @@ export function createStore(db) {
       batch.set(doc(db, 'publicCards', id), cardOf(project));
     });
     batch.set(doc(inbox(u.email), key('welcome', u.uid)), { projectId: null, projectName: 'مِعمار', type: 'welcome', role: null, title: 'مرحبًا بك في مِعمار', body: 'أُنشئت ستة مشاريع تجريبية يمكنك فتحها من أي بوابة.', createdAt: now(), status: 'sent' });
-    batch.set(a, { seeded: true, at: now() }, { merge: true });
+    batch.set(a, { seeded: true, registry: 2, at: now() }, { merge: true });
+    await batch.commit();
+  }
+
+  // Demo projects seeded before the registry gained permit type, works, survey and licence fields.
+  async function upgradeDemos(u, a) {
+    const batch = writeBatch(db);
+    const snaps = await Promise.all(permits().map(entry => getDoc(projectRef(key(u.uid, entry.permit)))));
+    permits().forEach((entry, i) => {
+      const snap = snaps[i], p = snap.data();
+      if (!p || 'permitType' in p) return;
+      const extra = registryExtras(i, p.startRequest), next = { ...p, ...extra };
+      batch.update(snap.ref, extra);
+      batch.set(doc(db, 'publicCards', snap.id), cardOf(next));
+    });
+    batch.set(a, { registry: 2 }, { merge: true });
     await batch.commit();
   }
 
@@ -174,7 +189,7 @@ export function createStore(db) {
     });
     return { id };
   }
-  const editable = ['permitStatus', 'startRequest', 'insurance', 'documents', 'permitExpiry', 'lat', 'lng'];
+  const editable = ['permitStatus', 'startRequest', 'startApproval', 'insurance', 'documents', 'permitExpiry', 'lat', 'lng'];
   async function edit(id, raw, portal, data) {
     const u = await access(raw), p = projectRef(id);
     await runTransaction(db, async tx => {
@@ -317,8 +332,16 @@ export function createStore(db) {
   async function publicProject(id) {
     const card = (await getDoc(doc(db, 'publicCards', projectRef(id).id))).data();
     if (!card) throw new Problem(404, 'لم يُعثر على المبنى.');
-    const { updatedAt, ...rest } = card; void updatedAt;
-    return rest;
+    return card;
+  }
+  // After scanning the QR code: the owner's full name and phone, only for people who work on the project.
+  async function sheet(id, raw) {
+    const u = await access(raw);
+    let p;
+    try { p = (await getDoc(projectRef(id))).data(); } catch (e) { if (e?.code === 'permission-denied') return { role: null }; throw e; }
+    const role = p ? roleOf(p, u, 'owner') : null;
+    if (!role) return { role: null };
+    return { role, owner: p.owner || '', ownerPhone: p.ownerPhone || '' };
   }
   async function publicPermit(number) {
     const permit = String(number || '').trim().toUpperCase();
@@ -390,7 +413,7 @@ export function createStore(db) {
     return { ok: true };
   }
 
-  return { me, list, create, edit, read, member, addEvent, download, notifications, markRead, permitLookup, publicProject, publicPermit, reports, staff, setStaff };
+  return { me, list, create, edit, read, member, addEvent, download, notifications, markRead, permitLookup, publicProject, publicPermit, sheet, reports, staff, setStaff };
 }
 
 // Turns a browser File into an inline attachment: images are resized and re-encoded as JPEG,

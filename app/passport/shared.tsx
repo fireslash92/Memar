@@ -12,6 +12,18 @@ export function qrDataUrl(value: string) {
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 ' + size + " " + size + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="' + path + '" fill="#000"/></svg>');
 }
 
+// PNG for print shops: the SVG code drawn on a canvas at 1200 px, with a white quiet zone.
+export async function downloadQrPng(svgUrl: string, name: string) {
+  const img = new Image(); img.src = svgUrl; await img.decode();
+  const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1200;
+  const g = canvas.getContext("2d"); if (!g) throw new Error("تعذّر إنشاء الصورة.");
+  g.imageSmoothingEnabled = false; g.fillStyle = "#fff"; g.fillRect(0, 0, 1200, 1200); g.drawImage(img, 0, 0, 1200, 1200);
+  const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
+  if (!blob) throw new Error("تعذّر إنشاء الصورة.");
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 // Prints one sheet (violation notice or site board) without the rest of the page.
 export function PrintSheet({ children, onDone }: { children: ReactNode; onDone: () => void }) {
   useEffect(() => {

@@ -121,6 +121,7 @@ async function route(path: string, init: RequestInit = {}, signedIn = true): Pro
   if (group === "notifications" && m === "GET") return s.notifications(u, portal);
   if (group === "notifications" && m === "POST") return s.markRead(u, (await body()).values);
   if (group === "permits") return s.permitLookup(q.get("permit"));
+  if (group === "sheet" && id && m === "GET") return s.sheet(id, u);
   if (group === "reports") return s.reports(u, portal, { wilaya: q.get("wilaya") || "" });
   if (group === "staff" && m === "GET") return s.staff(u);
   if (group === "staff" && (m === "POST" || m === "DELETE")) return s.setStaff(u, (await body()).values, m === "DELETE");

@@ -8,7 +8,7 @@ import { Badge, Bar, Empty, Loading, Notice, Tabs, downloadFile, useAction, useT
 import { ProcedureSteps } from "./views/Dashboard";
 import CaseCard from "./passport/CaseCard";
 import ActionForms from "./passport/Forms";
-import { Attachment, PrintSheet, SheetHead, qrDataUrl } from "./passport/shared";
+import { Attachment, PrintSheet, SheetHead, downloadQrPng, qrDataUrl } from "./passport/shared";
 
 type Data = { project: Project; events: Entry[]; members: Member[]; audit: Audit[] };
 type TabId = "passport" | "cases" | "timeline" | "actions" | "inquiries" | "share" | "audit";
@@ -97,17 +97,19 @@ function Overview({ data, endpoint, onDone }: { data: Data; endpoint: string; on
   return <div className="grid-2">
     <div className="stack">
       <section className="card" aria-labelledby="permit-title"><div className="card-head"><h2 id="permit-title"><FolderOpen aria-hidden="true" />بيانات الإباحة والمبنى</h2></div>
-        <dl className="dl card-body">{row("رقم إباحة البناء", p.permit)}{row("حالة الإباحة", p.permitStatus)}{row("تاريخ الإصدار", dateLabel(p.permitIssued))}{row("تاريخ الانتهاء", dateLabel(p.permitExpiry))}
+        <dl className="dl card-body">{row("رقم إباحة البناء", p.permit)}{row("نوع الإباحة", p.permitType)}{row("حالة الإباحة", p.permitStatus)}{row("تاريخ الإصدار", dateLabel(p.permitIssued))}{row("تاريخ الانتهاء", dateLabel(p.permitExpiry))}
           {row("نوع المبنى", p.buildingType)}{row("الاستخدام", p.use)}{row("عدد الطوابق", p.floors == null ? null : number(p.floors))}{row("المساحة البنائية", p.builtArea == null ? null : number(p.builtArea) + " م²")}
-          {row("الولاية", p.wilaya)}{row("المنطقة", p.area)}{row("رقم القطعة", p.plot)}{row("المربع", p.square)}</dl></section>
+          {row("الولاية", p.wilaya)}{row("المنطقة", p.area)}{row("رقم القطعة", p.plot)}{row("المربع", p.square)}{row("رقم الرسم المساحي", p.surveyNo)}
+          {p.workDescription && <div style={{ gridColumn: "1 / -1" }}><dt>وصف الأعمال المعتمدة</dt><dd style={{ fontWeight: 500 }}>{p.workDescription}</dd></div>}</dl></section>
       <section className="card" aria-labelledby="parties-title"><div className="card-head"><h2 id="parties-title">الأطراف</h2></div>
-        <dl className="dl card-body">{row("المالك", p.owner)}{row("هاتف المالك", p.ownerPhone)}{row("المقاول", p.contractor)}{row("هاتف المقاول", p.contractorPhone)}{row("المكتب الاستشاري", p.consultant)}{row("هاتف الاستشاري", p.consultantPhone)}</dl></section>
+        <dl className="dl card-body">{row("المالك", p.owner)}{row("هاتف المالك", p.ownerPhone)}{row("المقاول", p.contractor)}{row("السجل التجاري للمقاول", p.contractorCR)}{row("هاتف المقاول", p.contractorPhone)}{row("المكتب الاستشاري", p.consultant)}{row("ترخيص المكتب الاستشاري", p.consultantLicense)}{row("هاتف الاستشاري", p.consultantPhone)}{row("اعتماد الشروع في البناء", p.startApproval)}</dl></section>
       <section className="card" aria-labelledby="proc-title"><div className="card-head"><h2 id="proc-title">الإجراءات المطلوبة</h2>{role === "engineer" && !editing && <button className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>تحديث الإجراءات</button>}</div>
         <div className="card-body stack"><ProcedureSteps steps={p.procedures} />
           {editing && <form className="form" onSubmit={save} aria-label="تحديث الإجراءات"><div className="form-grid">
             <label className="field"><span>حالة الإباحة</span><select name="permitStatus" defaultValue={p.permitStatus}>{["سارية", "منتهية", "موقوفة", "قيد التجديد"].map(s => <option key={s}>{s}</option>)}</select></label>
             <label className="field"><span>تاريخ انتهاء الإباحة</span><input type="date" name="permitExpiry" defaultValue={p.permitExpiry || ""} /></label>
             <label className="field"><span>طلب الشروع في البناء</span><select name="startRequest" defaultValue={p.startRequest}><option>مقدم</option><option>غير مقدم</option></select></label>
+            <label className="field"><span>اعتماد الشروع في البناء</span><select name="startApproval" defaultValue={p.startApproval || "غير معتمد"}><option>معتمد</option><option>قيد المراجعة</option><option>غير معتمد</option></select></label>
             <label className="field"><span>مبلغ التأمين</span><select name="insurance" defaultValue={p.insurance}><option>مسدد</option><option>غير مسدد</option></select></label>
             <label className="field"><span>المستندات</span><select name="documents" defaultValue={p.documents}><option>مكتملة</option><option>غير مكتملة</option></select></label>
             <label className="field"><span>خط العرض</span><input name="lat" inputMode="decimal" dir="ltr" defaultValue={p.lat ?? ""} /></label>
@@ -120,10 +122,12 @@ function Overview({ data, endpoint, onDone }: { data: Data; endpoint: string; on
       <section className="card" aria-labelledby="qr-title"><div className="card-head"><h2 id="qr-title"><QrCode aria-hidden="true" />رمز QR للمبنى</h2></div>
         <div className="card-body stack" style={{ alignItems: "center", textAlign: "center" }}>
           <img src={qr} alt={"رمز QR يفتح الملف العام لمبنى " + p.name} width={180} height={180} style={{ background: "#fff", borderRadius: 12, padding: 6 }} />
-          <p className="hint">يُثبَّت على اللوحة التعريفية. يعرض للعامة البيانات الأساسية وحالة الإباحة فقط، ويفتح للمخوّلين الملف الكامل بعد تسجيل الدخول.</p>
+          <p className="hint">رمز ثابت خاص بهذا المبنى، يُثبَّت على اللوحة التعريفية. يفتح بطاقة بيانات المبنى بالعربية والإنجليزية، وتتحدث بياناتها تلقائيًا مع كل تحديث في المنصة دون تغيير الرمز. اسم المالك يظهر مختصرًا للعامة وكاملًا لأطراف المشروع.</p>
           <div className="row" style={{ justifyContent: "center" }}>
             <button className="btn btn-secondary btn-sm" onClick={() => void copy()}><Copy aria-hidden="true" />نسخ الرابط</button>
-            <button className="btn btn-secondary btn-sm" onClick={() => downloadFile("qr-" + p.permit + ".svg", decodeURIComponent(qr.split(",")[1]), "image/svg+xml")}><Download aria-hidden="true" />تنزيل الرمز</button>
+            <button className="btn btn-secondary btn-sm" onClick={() => void downloadQrPng(qr, "qr-" + p.permit + ".png").catch(() => toast("تعذّر إنشاء الصورة. نزّل نسخة SVG."))}><Download aria-hidden="true" />تنزيل PNG</button>
+            <button className="btn btn-secondary btn-sm" onClick={() => downloadFile("qr-" + p.permit + ".svg", decodeURIComponent(qr.split(",")[1]), "image/svg+xml")}><Download aria-hidden="true" />تنزيل SVG</button>
+            <a className="btn btn-secondary btn-sm" href={link} target="_blank" rel="noopener noreferrer">معاينة البطاقة<span className="sr-only"> (تفتح في نافذة جديدة)</span></a>
             <button className="btn btn-secondary btn-sm" onClick={() => setBoard(true)}><Printer aria-hidden="true" />طباعة اللوحة</button>
           </div></div></section>
       <section className="card card-pad stack" aria-labelledby="loc-title"><h2 id="loc-title"><MapPin aria-hidden="true" />الموقع</h2>
@@ -132,10 +136,17 @@ function Overview({ data, endpoint, onDone }: { data: Data; endpoint: string; on
       {p.ratings && p.ratings.count > 0 && role === "engineer" && <section className="card card-pad"><h2>تقييم المالك</h2><p>جودة الخدمة {number(p.ratings.quality / p.ratings.count, 1)} من ٥ · سهولة الاستخدام {number(p.ratings.ease / p.ratings.count, 1)} من ٥ ({number(p.ratings.count)} تقييم)</p></section>}
     </div>
     {board && <PrintSheet onDone={() => setBoard(false)}><div className="sheet" style={{ textAlign: "center" }}>
-      <SheetHead title="اللوحة التعريفية للمشروع" subtitle={p.name} />
+      <SheetHead title="اللوحة التعريفية للمشروع · Project Site Board" subtitle={p.name} />
       <img src={qr} alt="" width={300} height={300} />
-      <dl className="dl" style={{ textAlign: "start" }}><div><dt>رقم الإباحة</dt><dd>{p.permit}</dd></div><div><dt>الموقع</dt><dd>{p.wilaya}{p.area ? "، " + p.area : ""}</dd></div><div><dt>المالك</dt><dd>{p.owner}</dd></div><div><dt>المقاول</dt><dd>{p.contractor}</dd></div><div><dt>الاستشاري</dt><dd>{p.consultant}</dd></div><div><dt>صلاحية الإباحة</dt><dd>{dateLabel(p.permitExpiry)}</dd></div></dl>
-      <p>امسح الرمز للاطلاع على بيانات المبنى وحالة الإباحة.</p>
+      <p style={{ fontWeight: 700 }}>امسح الرمز للاطلاع على بيانات المبنى وحالة الإباحة<br /><span dir="ltr">Scan for building and permit information</span></p>
+      <table className="board-table"><tbody>
+        <tr><th>رقم الإباحة<small>Permit No.</small></th><td dir="ltr">{p.permit}</td></tr>
+        <tr><th>نوع الإباحة<small>Permit type</small></th><td>{p.permitType || "—"}</td></tr>
+        <tr><th>الموقع<small>Location</small></th><td>محافظة البريمي، {p.wilaya}{p.area ? "، " + p.area : ""}</td></tr>
+        <tr><th>المقاول<small>Contractor</small></th><td>{p.contractor || "—"}</td></tr>
+        <tr><th>الاستشاري<small>Consultant</small></th><td>{p.consultant || "—"}</td></tr>
+        <tr><th>صلاحية الإباحة<small>Permit expiry</small></th><td>{dateLabel(p.permitExpiry)}</td></tr>
+      </tbody></table>
     </div></PrintSheet>}
   </div>;
 }

@@ -42,6 +42,7 @@ export type Procedure = { key: string; name: string; state: "مكتمل" | "قي
 export type Project = {
   id: string; name: string; permit: string; wilaya: string; area: string; plot: string; square: string; lat: number | null; lng: number | null;
   owner: string; ownerPhone: string; contractor: string; contractorPhone: string; consultant: string; consultantPhone: string;
+  permitType?: string; workDescription?: string; surveyNo?: string; contractorCR?: string; consultantLicense?: string; startApproval?: string;
   buildingType: string; use: string; floors: number | null; builtArea: number | null; permitIssued: string | null; permitExpiry: string | null;
   permitStatus: string; startRequest: string; insurance: string; documents: string; stage: string; progress: number; status: string;
   demo: boolean; role: Role; visits: number; lastVisit: string | null; updatedAt: string; createdAt: string;
