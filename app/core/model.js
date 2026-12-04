@@ -78,8 +78,9 @@ function numberField(data, name, min, max) {
 }
 
 export const permitStatuses = ['سارية', 'منتهية', 'موقوفة'];
-export const yesNo = { startRequest: ['مقدم', 'غير مقدم'], insurance: ['مسدد', 'غير مسدد'], documents: ['مكتملة', 'غير مكتملة'] };
-const textKeys = ['area', 'plot', 'square', 'owner', 'ownerPhone', 'contractor', 'contractorPhone', 'consultant', 'consultantPhone', 'buildingType', 'use'];
+export const yesNo = { startRequest: ['مقدم', 'غير مقدم'], startApproval: ['معتمد', 'قيد المراجعة', 'غير معتمد'], insurance: ['مسدد', 'غير مسدد'], documents: ['مكتملة', 'غير مكتملة'] };
+export const permitTypes = ['إباحة بناء جديد', 'إباحة إضافة', 'إباحة تعديل', 'إباحة هدم وإعادة بناء'];
+const textKeys = ['area', 'plot', 'square', 'surveyNo', 'permitType', 'owner', 'ownerPhone', 'contractor', 'contractorCR', 'contractorPhone', 'consultant', 'consultantLicense', 'consultantPhone', 'buildingType', 'use'];
 
 export function projectInput(data) {
   const mandatory = k => textField(data, k, 150, true);
@@ -94,10 +95,12 @@ export function projectInput(data) {
   return {
     name: mandatory('name'), permit, wilaya, lat, lng, demo: permit.startsWith('DEMO-'),
     ...Object.fromEntries(textKeys.map(k => [k, textField(data, k, 150)])),
+    workDescription: textField(data, 'workDescription', 600),
     floors: numberField(data, 'floors', 0, 200), builtArea: numberField(data, 'builtArea', 0, 1e7),
     permitIssued: issued, permitExpiry: expiry,
     permitStatus: choice(data, 'permitStatus', permitStatuses, 'سارية'),
     startRequest: choice(data, 'startRequest', yesNo.startRequest, 'غير مقدم'),
+    startApproval: choice(data, 'startApproval', yesNo.startApproval, 'غير معتمد'),
     insurance: choice(data, 'insurance', yesNo.insurance, 'غير مسدد'),
     documents: choice(data, 'documents', yesNo.documents, 'غير مكتملة'),
     stage: choice(data, 'stage', stages, stages[0]),
@@ -211,11 +214,29 @@ export function view(p, u, portal, today = omanDay()) {
   };
 }
 // What anyone may see without signing in, for instance after scanning the site board (section 6).
-// No personal data and no violation details.
+// No personal data: the owner's name is masked and violations are counted, never described.
+export function maskName(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  return words.length === 1 ? words[0].slice(0, 1) + '***' : words[0] + ' ***';
+}
 export function publicView(p, today = omanDay()) {
+  const open = caseList(p).filter(c => !finished.includes(c.status));
+  const steps = Object.fromEntries(procedures(p, today).map(x => [x.key, x.state]));
   return {
     name: p.name, permit: p.permit, wilaya: p.wilaya, area: p.area || '', buildingType: p.buildingType || '',
-    stage: p.stage, progress: p.progress ?? 0, permitValid: permitValid(p, today), status: projectStatus(p, today), demo: !!p.demo
+    stage: p.stage, progress: p.progress ?? 0, permitValid: permitValid(p, today), status: projectStatus(p, today), demo: !!p.demo,
+    sheet: {
+      permitType: p.permitType || '', permitIssued: p.permitIssued || null, permitExpiry: p.permitExpiry || null, permitStatus: p.permitStatus || '',
+      workDescription: p.workDescription || '', use: p.use || '', floors: p.floors ?? null, builtArea: p.builtArea ?? null,
+      governorate: 'البريمي', plot: p.plot || '', square: p.square || '', surveyNo: p.surveyNo || '', lat: p.lat ?? null, lng: p.lng ?? null,
+      owner: maskName(p.owner),
+      contractor: p.contractor || '', contractorCR: p.contractorCR || '', contractorPhone: p.contractorPhone || '',
+      consultant: p.consultant || '', consultantLicense: p.consultantLicense || '', consultantPhone: p.consultantPhone || '',
+      startRequest: p.startRequest || '', startApproval: p.startApproval || '', insurance: p.insurance || '',
+      openWarnings: open.filter(c => !isViolation(c) && c.type !== 'note').length, openViolations: open.filter(isViolation).length,
+      treatment: steps.violations
+    }
   };
 }
 
@@ -345,6 +366,23 @@ export function uploadedFile(bytes, filename) {
 }
 
 // Simulated unified technical-licensing registry (section 5). Clearly marked as demo data.
+// Fields added later (permit type, approved works, survey drawing, commercial register, licence).
+export function registryExtras(i, startRequest) {
+  return {
+    permitType: ['إباحة بناء جديد', 'إباحة بناء جديد', 'إباحة إضافة', 'إباحة بناء جديد', 'إباحة هدم وإعادة بناء', 'إباحة بناء جديد'][i],
+    workDescription: [
+      'إنشاء فيلا سكنية من طابقين مع ملحق خدمات وسور خارجي وفق المخططات المعتمدة.',
+      'إنشاء مجلس عام من طابق واحد مع دورات مياه ومواقف للسيارات.',
+      'إضافة غرفتين وحمام في الطابق الأرضي لمنزل قائم.',
+      'إنشاء مجمع تجاري من ثلاثة طوابق يضم محلات في الأرضي ومكاتب في الطوابق العليا.',
+      'هدم مستودع قائم وإعادة بنائه بهيكل معدني ومساحة تخزين مفتوحة.',
+      'إنشاء عمارة سكنية من أربعة طوابق تضم اثنتي عشرة شقة ومواقف أرضية.'
+    ][i],
+    surveyNo: 'RS-' + (2024 + (i % 2)) + '-' + String(4410 + i * 37),
+    contractorCR: String(1182000 + i * 4137), consultantLicense: 'ENG-BR-' + String(305 + i * 11),
+    startApproval: startRequest !== 'مقدم' ? 'غير معتمد' : [0, 1, 3, 5].includes(i) ? 'معتمد' : 'قيد المراجعة'
+  };
+}
 const ahead = d => omanDay(Date.now() + d * DAY);
 export function permits() {
   return [
@@ -356,7 +394,7 @@ export function permits() {
     ['DEMO-3106', 'عمارة سكنية بمحضة', 'محضة', 'الروضة', '٦١٣', '٥', 24.412, 55.951, 'سكني', 'شقق سكنية', 4, 1320, -500, 230, 'مقدم', 'مسدد', 'مكتملة']
   ].map(([permit, name, wilaya, area, plot, square, lat, lng, buildingType, use, floors, builtArea, issued, expires, startRequest, insurance, documents], i) => ({
     permit, name, wilaya, area, plot, square, lat, lng, buildingType, use, floors, builtArea,
-    permitIssued: ahead(issued), permitExpiry: ahead(expires), permitStatus: 'سارية', startRequest, insurance, documents,
+    permitIssued: ahead(issued), permitExpiry: ahead(expires), permitStatus: 'سارية', startRequest, insurance, documents, ...registryExtras(i, startRequest),
     owner: 'مالك تجريبي ' + (i + 1), ownerPhone: '+968 9000 00' + (10 + i),
     contractor: ['مؤسسة الواحة للمقاولات', 'شركة الجبل الأخضر للإنشاءات', 'مؤسسة السنينة للمقاولات'][i % 3] + ' (تجريبي)', contractorPhone: '+968 9100 00' + (10 + i),
     consultant: ['مكتب البريمي الهندسي', 'مكتب محضة للاستشارات'][i % 2] + ' (تجريبي)', consultantPhone: '+968 9200 00' + (10 + i),

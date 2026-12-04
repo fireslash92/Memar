@@ -160,7 +160,10 @@ service cloud.firestore {
     match /publicCards/{id} {
       allow read: if true;
       allow write: if canSee(projectAfter(id))
-        && request.resource.data.keys().hasOnly(['name', 'permit', 'wilaya', 'area', 'buildingType', 'stage', 'progress', 'permitValid', 'status', 'demo', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['name', 'permit', 'wilaya', 'area', 'buildingType', 'stage', 'progress', 'permitValid', 'status', 'demo', 'updatedAt', 'sheet'])
+        // The scanned building sheet: permit, land, contractor and consultant data, a masked owner name and case counts.
+        && (!('sheet' in request.resource.data) || (request.resource.data.sheet is map
+            && !request.resource.data.sheet.keys().hasAny(['ownerPhone', 'ownerEmail'])));
     }
     // Real permit numbers are unique across the platform.
     match /permitIndex/{permit} {
