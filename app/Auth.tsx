@@ -82,7 +82,8 @@ export function AuthGate({ portal, children }: { portal: Role; children: (user: 
   if (user && verified) return <>{children(user)}</>;
   if (user) return <Frame portal={portal}>
     <span className="avatar"><MailCheck aria-hidden="true" /></span><h1>تأكيد البريد الإلكتروني</h1>
-    <p>افتح رسالة التحقق المرسلة إلى <bdi>{user.email}</bdi> واتبع الرابط، ثم عُد إلى المنصة.</p>{feedback}
+    <p>افتح رسالة التحقق المرسلة إلى <bdi>{user.email}</bdi> واتبع الرابط، ثم عُد إلى المنصة.</p>
+    <p className="hint">قد تتأخر الرسالة بضع دقائق. إن لم تجدها فابحث في مجلد الرسائل غير المرغوب فيها (Junk أو Spam)، والمرسل هو <bdi dir="ltr">noreply@memar-b1359.firebaseapp.com</bdi>. وتأكد أن البريد أعلاه مكتوب صحيحًا، وإلا فاختر «استخدام حساب آخر» وسجّل من جديد.</p>{feedback}
     <button disabled={busy} className="btn btn-primary btn-block" onClick={() => action(async () => { await reload(user); if (!user.emailVerified) { setMessage("لم يصل تأكيد البريد بعد. افتح الرابط في رسالة التحقق ثم أعد المحاولة."); return; } await user.getIdToken(true); setVerified(true); })}>تحقّقت من بريدي</button>
     <button disabled={busy} className="btn btn-secondary btn-block" onClick={() => action(() => sendVerify(user))}>إعادة إرسال رسالة التحقق</button>
     <button disabled={busy} className="link" onClick={() => action(async () => { await signOutCurrent(); mode("login"); })}>استخدام حساب آخر</button>
